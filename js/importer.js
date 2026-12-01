@@ -110,7 +110,7 @@ export function parseExport(text) {
     });
   }
   res.errorLines = new Set(res.errors.map((e) => e.line)).size;
-  if (transfers) res.warnings.push(`${transfers} Depotübertrag/-überträge erkannt: positive Stückzahl = Einlieferung, negative = Auslieferung. Der Einstand einer Einlieferung stammt aus dem Kurs der Zeile (fehlt er, ist er unbekannt). Bitte den Bestand prüfen.`);
+  if (transfers) res.warnings.push(`${transfers} Depotübertrag/-überträge erkannt. Sie werden standardmäßig nicht mitgerechnet, weil die ursprünglichen Käufe meist schon in der Historie stehen (Einstellung unter „Import“ → Depotüberträge).`);
   return res;
 }
 

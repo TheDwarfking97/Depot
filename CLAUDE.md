@@ -20,7 +20,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Datum `YYYY-MM-DD`, Uhrzeit `H:MM:SS` (Stunde ohne führende Null möglich).
 - Zahlen im deutschen Format: Dezimalkomma, Punkt als Tausendertrenner (`"1.715,34"`), daher gequotet.
 - Vorzeichen: Käufe/Sparplan/Gebühren negativ, Verkäufe/Einzahlungen/Ausschüttungen positiv.
-- `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen, Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
+- `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen). Depotüberträge werden **standardmäßig ignoriert**, weil die ursprünglichen Käufe meist schon in der Historie stehen und der Bestand sonst doppelt zählt; Schalter „Mitrechnen“ unter Import → Depotüberträge (dann Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
 - Leere Felder sind normal (z. B. `isin`, `shares`, `price`, `tax` bei Cash-Buchungen).
 
 ## Fehlermeldungen beim Import
@@ -39,6 +39,8 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.
 
 ## Kurse und Auswertungen
+
+- **Eingezahlt** = Einzahlungen (`Deposit`, `Cash Transfer In`) + Sparplan-Beiträge − Auszahlungen. **Investiert** = alle Käufe − alle Verkäufe (inkl. Gebühren). Mehr Ansichten gibt es im Dashboard „Investiert“ nicht (zwei Umschalter). Achtung: Werden Sparplan-Abbuchungen im Export zusätzlich als Einzahlung gebucht, zählt „Eingezahlt“ sie doppelt.
 
 - **Kurse (lokal):** Schlusskurse je ISIN liegen als Historie in IndexedDB (`history`, Punkte `[Datum, Kurs]`). Eintrag über „Import“: Einfügen (`ISIN Kurs [Datum]`, Standarddatum = gestern) oder Kurs-CSV (`isin,price` + optional `date`, `currency`; mehrere Tage erlaubt). Nur EUR, kein Datum in der Zukunft. Es gibt keine 1-Tages-Ansicht; angezeigt wird der Schlusskurs vom Vortag.
 - **Rendite = zeitgewichtet (TWR):** Käufe/Verkäufe sind neutrale Zahlungsströme, Ausschüttungen/Dividenden zählen als Ertrag. Persönliche Rendite = XIRR. Volatilität = annualisierte Streuung der Tagesrenditen (mind. 20 Werte). Rückgang = Max. Drawdown.

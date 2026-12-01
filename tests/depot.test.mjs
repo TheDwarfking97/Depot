@@ -63,7 +63,7 @@ test('Cash Transfer In/Out und Security transfer werden erkannt', () => {
   assert.equal(r.errors.length, 0);
   assert.deepEqual(r.rows.map((x) => x.type), ['deposit', 'withdrawal', 'transferIn', 'transferOut']);
   assert.equal(r.rows[3].shares, 4); assert.equal(r.rows[3].amount, 0);
-  assert.match(r.warnings.at(-1), /2 Depotübertrag/);
+  assert.match(r.warnings.at(-1), /2 Depotübertrag.*nicht mitgerechnet/);
   assert.equal(typeOf('CASH TRANSFER IN'), 'deposit');
   const pos = A.positions(r.rows)[0];
   assert.equal(pos.shares, 6); assert.equal(pos.cost, 600); assert.equal(pos.realized, 0);
