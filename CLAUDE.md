@@ -48,7 +48,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 
 ## Roadmap (vom Nutzer gewünscht, noch nicht umgesetzt)
 
-- **Geplante automatische Aktualisierung** der Kurshistorie (einmal täglich innerhalb des Kontingents). Ohne eigenen Server kann eine PWA nicht verlässlich im Hintergrund laufen (Periodic Background Sync nur Chrome/Android, nicht garantiert). Vorschlag: optionales Auto-Update beim ersten App-Start des Tages. Vorher mit dem Nutzer klären, ob das gewünscht ist.
+- **Auto-Update beim App-Start (beschlossen, noch NICHT bauen):** Beim ersten App-Start eines Tages werden die Kurse automatisch aktualisiert, innerhalb des Tageskontingents und mit denselben Regeln wie der Update-Button (`planFetch`, ein Abruf pro Symbol und Tag). Grund: Eine PWA ohne eigenen Server kann nicht verlässlich im Hintergrund laufen (Periodic Background Sync nur Chrome/Android, nicht garantiert). Beim Bauen klären: Opt-in-Schalter (Standard aus, wegen der Regel „Ohne Klick findet nie Netzwerkverkehr statt“ – diese Regel in Abschnitt 2 dann ausdrücklich anpassen), kein Bestätigungsdialog bei Autostart, Fehler und Kontingent sichtbar anzeigen. Erst bauen, wenn der Nutzer es ausdrücklich freigibt.
 
 ## Arbeitsweise
 
