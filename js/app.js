@@ -2,10 +2,11 @@ import { parseExport, formatError } from './importer.js';
 import * as db from './db.js';
 import * as A from './analysis.js';
 import { fetchQuote, QUOTE_HOST } from './quotes.js';
+import { parsePriceCsv } from './pricecsv.js';
 import { fmtEur, fmtNum, fmtPct, cls, esc } from './format.js';
 
 const TABS = [['home', 'Übersicht'], ['holdings', 'Bestand'], ['cash', 'Cashflow'], ['dist', 'Ausschüttung'], ['costs', 'Kosten'], ['import', 'Import']];
-const state = { tab: 'home', txs: [], quotes: {}, settings: { apiKey: '', symbols: {} }, importResult: null, message: null };
+const state = { tab: 'home', txs: [], quotes: {}, settings: { apiKey: '', symbols: {} }, importResult: null, priceResult: null, message: null };
 const $ = (s) => document.querySelector(s);
 const msg = (kind, html) => `<div class="msg ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${html}</div>`;
 
@@ -25,6 +26,16 @@ function render() {
 
 const needData = () => `<div class="empty">Noch keine Daten.<div class="actions center"><button class="primary" data-go="import">CSV importieren</button></div></div>`;
 const kpi = (l, v, c = '') => `<div class="card kpi"><small>${l}</small><b class="${c}">${v}</b></div>`;
+
+function priceHtml() {
+  const r = state.priceResult; if (!r) return '';
+  if (r.fatal.length) return msg('err', `<b>Kurs-Import nicht möglich</b><ul>${r.fatal.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`);
+  const shown = r.errors.slice(0, 20);
+  return (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${shown.map((e) => `<li>${esc(formatError(e))}</li>`).join('')}${r.errors.length > shown.length ? `<li>… und ${r.errors.length - shown.length} weitere</li>` : ''}</ul>`) : '')
+    + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
+    + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige(r) Kurs(e) bereit.`)
+    + (r.rows.length ? `<div class="actions"><button class="primary" id="pcommit">${r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen' : 'Kurse übernehmen'}</button><button class="ghost" id="pcancel">Abbrechen</button></div>` : '');
+}
 
 const views = {
   home() {
@@ -101,6 +112,9 @@ const views = {
     return `<div class="card"><b>Scalable-Export (CSV) importieren</b>
       <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Erneuter Import erzeugt keine Duplikate.</p>
       <input type="file" id="file" accept=".csv,text/csv" hidden><button class="primary" id="pick">CSV-Datei wählen</button></div>${result}
+      <h2>Kurse per CSV (offline)</h2><div class="card">
+        <p class="mute">Spalten: <code>isin</code>, <code>price</code>, optional <code>date</code> und <code>currency</code> (nur EUR). Kommazahlen wie <code>"123,45"</code> sind erlaubt. Beispiel: <code>beispieldaten/beispiel_kurse.csv</code>.</p>
+        <input type="file" id="pfile" accept=".csv,text/csv" hidden><button class="ghost" id="ppick">Kurs-CSV wählen</button></div>${priceHtml()}
       <h2>Kursabruf (optional)</h2><div class="card">
         <p class="mute">Standardmäßig findet keine Netzwerkkommunikation statt. Nur der Knopf „Kurse aktualisieren“ ruft ${esc(new URL(QUOTE_HOST).host)} auf (Twelve Data, eigener API-Schlüssel nötig). Gesendet werden Symbol und Schlüssel, keine Depotdaten.</p>
         <label for="key">API-Schlüssel</label><input type="password" id="key" autocomplete="off" value="${esc(st.apiKey)}">
@@ -115,6 +129,13 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.tab || b.dataset.go) { state.tab = b.dataset.tab || b.dataset.go; render(); scrollTo(0, 0); return; }
   if (b.id === 'pick') $('#file').click();
+  else if (b.id === 'ppick') $('#pfile').click();
+  else if (b.id === 'pcancel') { state.priceResult = null; render(); }
+  else if (b.id === 'pcommit') {
+    for (const q of state.priceResult.rows) await db.put('quotes', q);
+    const n = state.priceResult.rows.length; state.priceResult = null; await load();
+    state.message = { kind: 'ok', html: `${n} Kurs(e) übernommen.` }; state.tab = 'holdings'; render();
+  }
   else if (b.id === 'cancel') { state.importResult = null; render(); }
   else if (b.id === 'commit') {
     const r = await db.addTransactions(state.importResult.rows);
@@ -136,6 +157,10 @@ document.addEventListener('change', async (e) => {
     const f = e.target.files[0];
     try { state.importResult = parseExport(await f.text()); }
     catch { state.importResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
+    render();
+  } else if (e.target.id === 'pfile' && e.target.files[0]) {
+    try { state.priceResult = parsePriceCsv(await e.target.files[0].text(), A.positions(state.txs).map((p) => p.isin)); }
+    catch { state.priceResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
     render();
   } else if (e.target.dataset.manual) {
     const v = Number(e.target.value.trim().replace(/\./g, '').replace(',', '.'));
