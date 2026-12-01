@@ -3,36 +3,43 @@ import * as db from './db.js';
 import * as A from './analysis.js';
 import * as S from './series.js';
 import * as R from './reports.js';
-import { BENCHMARKS, benchId, mergePoints, planFetch } from './history.js';
-import { fetchSeries, QUOTE_HOST } from './quotes.js';
-import { parsePriceCsv } from './pricecsv.js';
+import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
+import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
 import { lineChart, groupedBars, MONTHS } from './charts.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
-  tab: 'kpi', txs: [], quotes: {}, history: {}, pos: [], series: null,
-  settings: { apiKey: '', symbols: {}, benchmarks: {}, dailyLimit: 8, quota: { day: null, used: 0 } },
+  tab: 'kpi', txs: [], history: {}, pos: [], series: null,
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS } },
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'invested',
-  importResult: null, priceResult: null, message: null, busy: false,
+  importResult: null, priceResult: null, message: null,
 };
 const BM_CLS = { ftse: 'c1', sp500: 'c2', dax: 'c3' };
 const $ = (s) => document.querySelector(s);
 const msg = (kind, html) => `<div class="msg ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${html}</div>`;
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const orDash = (x, f) => (x === null || x === undefined || Number.isNaN(x) ? '–' : f(x));
-const quotaUsed = () => (state.settings.quota?.day === todayIso() ? state.settings.quota.used : 0);
+const yesterdayIso = () => S.addDays(todayIso(), -1);
+const bmPoints = (id) => state.history[benchIsin(state.settings, id)]?.points;
 
 async function load() {
   state.txs = (await db.getAll('transactions')).map((t) => ({ ...t, type: KNOWN_TYPES[t.typeRaw] ?? t.type }));
-  state.quotes = Object.fromEntries((await db.getAll('quotes')).map((q) => [q.isin, q]));
   state.history = Object.fromEntries((await db.getAll('history')).map((h) => [h.id, h]));
+  // Früher einzeln gespeicherte Kurse (manuell/CSV) in die Historie übernehmen.
+  const oldQuotes = await db.getAll('quotes');
+  for (const q of oldQuotes) {
+    const date = S.fromMs(q.ts), points = mergePoints(state.history[q.isin]?.points, [[date, q.price]]);
+    state.history[q.isin] = { id: q.isin, points, lastDate: points.at(-1)[0] };
+    await db.put('history', state.history[q.isin]);
+  }
+  if (oldQuotes.length) await db.clearStore('quotes');
   state.settings = await db.getSettings();
   recompute();
 }
 function recompute() {
-  state.pos = A.positions(state.txs, S.latestQuotes(state.history, state.quotes));
-  state.series = S.buildSeries(state.txs, state.history, state.quotes);
+  state.pos = A.positions(state.txs, S.latestQuotes(state.history));
+  state.series = S.buildSeries(state.txs, state.history);
 }
 
 function render() {
@@ -50,17 +57,21 @@ const benchChips = () => `<div class="chips" role="group" aria-label="Benchmarks
 const sign = (x) => (x > 0 ? '+' : '');
 
 function statusLine() {
-  const s = state.settings, today = todayIso(), used = quotaUsed();
   const dates = Object.values(state.history).map((h) => h.lastDate).filter(Boolean).sort();
-  const plan = planFetch({ series: seriesList(), used, limit: s.dailyLimit, today });
-  const upToDate = !plan.toFetch.length && !plan.deferred.length;
-  const label = upToDate ? 'Heute aktuell' : plan.toFetch.length ? `Aktualisieren (${plan.toFetch.length})` : 'Tageslimit erreicht';
-  return `<div class="card status"><div class="small mute">Kurse: ${dates.length ? `Stand ${fmtDate(dates.at(-1))}` : 'noch nicht geladen'} · Abrufe heute ${used}/${s.dailyLimit}${plan.missing.length ? ` · ${plan.missing.length} ohne Symbol` : ''}</div>
-    <button class="primary" id="update" ${upToDate || !plan.toFetch.length ? 'disabled' : ''}>${label}</button></div>`;
+  const need = coverage().filter((c) => !c.points);
+  return `<div class="card status"><div class="small mute">${dates.length ? `Schlusskurse bis ${fmtDate(dates.at(-1))}` : 'Noch keine Kurse'}${need.length ? ` · ohne Kurse: ${need.map((c) => esc(c.label)).join(', ')}` : ''}</div>
+    <button class="primary" data-go="import">Kurse eintragen</button></div>`;
 }
 
 function noSeriesHint() {
-  return `${statusLine()}${msg('info', 'Für Zeitreihen und Kennzahlen werden Kurse benötigt. Hinterlege unter „Import“ API-Schlüssel und Symbole und lade die Kurshistorie einmalig.')}`;
+  return `${statusLine()}${msg('info', 'Für Zeitreihen und Kennzahlen werden Schlusskurse benötigt. Trage sie unter „Import“ ein (Einfügen oder Kurs-CSV).')}`;
+}
+
+// Kursabdeckung: Positionen + Benchmarks
+function coverage() {
+  const isins = [...new Set(state.txs.filter((t) => t.isin).map((t) => t.isin))];
+  const row = (id, label, isin) => ({ id, label, isin, points: state.history[isin]?.points?.length ?? 0, last: state.history[isin]?.lastDate ?? null });
+  return [...isins.map((i) => row(i, state.pos.find((p) => p.isin === i)?.name || i, i)), ...BENCHMARKS.map((b) => row(b.id, b.label, benchIsin(state.settings, b.id)))];
 }
 
 // ---------- Ansichten ----------
@@ -75,7 +86,7 @@ function compareRows(w) {
   const rows = [{ label: 'Portfolio', cls: 'c0', pct: st.pct, vola: S.volatility(s.dates, s.total.rets, r.start, r.end), dd: S.maxDrawdown(s.total.index.slice(r.start, r.end + 1)) }];
   for (const b of BENCHMARKS) {
     if (!state.bench[b.id]) continue;
-    const ps = S.pointsStats(state.history[benchId(b.id)]?.points, r.from, r.to);
+    const ps = S.pointsStats(bmPoints(b.id), r.from, r.to);
     rows.push({ label: b.label, cls: BM_CLS[b.id], pct: ps?.pct ?? null, vola: ps?.vola ?? null, dd: ps?.dd ?? null, since: ps?.since, missing: !ps });
   }
   return rows;
@@ -147,7 +158,7 @@ const views = {
     legend.push(['Portfolio', 'c0', perf ? fmtPct(st.pct) : fmtEur0(st.valueEnd), perf ? '' : '']);
     for (const b of BENCHMARKS) {
       if (!state.bench[b.id]) continue;
-      const pts = S.rebasedLine(state.history[benchId(b.id)]?.points, s.dates, r.start, r.end);
+      const pts = S.rebasedLine(bmPoints(b.id), s.dates, r.start, r.end);
       if (pts.length < 2) { legend.push([b.label, BM_CLS[b.id], 'keine Kurse', '']); continue; }
       lines.push({ cls: BM_CLS[b.id], points: pts.map(([d, f]) => [d, perf ? (f - 1) * 100 : f * v0]) });
       legend.push([b.label, BM_CLS[b.id], perf ? fmtPct(pts.at(-1)[1] - 1) : fmtEur0(pts.at(-1)[1] * v0), '']);
@@ -173,7 +184,7 @@ const views = {
       ${list.map((p) => `<div class="card pos-row"><div><b>${esc(p.name)}</b><div class="small mute">${esc(p.isin)}</div></div>
         <div class="right">${perf ? `<b class="${cls(p.pct)}">${orDash(p.pct, fmtPct)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`
           : `<b>${fmtEur(p.value)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`}</div></div>`).join('') || '<div class="empty">Keine Positionen im Zeitraum.</div>'}
-      <div class="actions"><button class="ghost" data-go="import">Kurse manuell eintragen</button></div>`;
+      <div class="actions"><button class="ghost" data-go="import">Kurse eintragen</button></div>`;
   },
 
   earn() {
@@ -221,28 +232,25 @@ const views = {
           + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren'}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
       }
     }
-    const isins = [...new Set(state.txs.filter((t) => t.isin).map((t) => t.isin))];
-    const names = Object.fromEntries(state.pos.map((p) => [p.isin, p.name]));
-    const symLines = isins.map((i) => `${i}=${st.symbols[i] ?? ''}`).join('\n');
-    const host = new URL(QUOTE_HOST).host;
+    const cov = coverage();
     return `<div class="card"><b>Scalable-Export (CSV) importieren</b>
       <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Erneuter Import erzeugt keine Duplikate.</p>
       <input type="file" id="file" accept=".csv,text/csv" hidden><button class="primary" id="pick">CSV-Datei wählen</button></div>${result}
-      <h2>Kurshistorie per API</h2><div class="card">
-        <p class="mute">Opt-in. Nur ein Klick auf „Aktualisieren“ ruft ${esc(host)} auf (Twelve Data, eigener Schlüssel). Gesendet werden nur Symbol, Börsenplatz und Startdatum, keine Depotdaten. Erster Abruf lädt die gesamte Historie, danach nur noch Neues. Ein Abruf = eine Reihe = ein Kontingent.</p>
-        <label for="key">API-Schlüssel</label><input type="password" id="key" autocomplete="off" value="${esc(st.apiKey)}">
-        <label for="limit">Abrufe pro Tag (Kontingent deines Tarifs)</label><input type="number" id="limit" min="1" max="800" value="${st.dailyLimit}">
-        <label for="syms">Symbole der Positionen (ISIN=Symbol, z. B. IE00BK5BQT80=VWCE:XETR; ohne Symbol wird nichts abgerufen)</label>
-        <textarea id="syms" rows="${Math.max(isins.length, 2)}" spellcheck="false">${esc(symLines)}</textarea>
-        ${isins.length ? `<p class="small mute">${isins.map((i) => `${esc(i)}: ${esc(names[i] || '')}`).join('<br>')}</p>` : ''}
-        <label>Benchmark-Symbole (EUR, thesaurierend; Format SYMBOL:BÖRSE)</label>
-        ${BENCHMARKS.map((b) => `<label for="bm-${b.id}" class="small">${b.label}</label><input type="text" id="bm-${b.id}" value="${esc(st.benchmarks[b.id] ?? '')}">`).join('')}
-        <div class="actions"><button class="ghost" id="saveSettings">Speichern</button></div></div>
-      ${statusLine()}
-      <h2>Kurse manuell / per CSV</h2><div class="card">
-        <p class="mute">Spalten: <code>isin</code>, <code>price</code>, optional <code>date</code>, <code>currency</code> (nur EUR). Beispiel: <code>beispieldaten/beispiel_kurse.csv</code>.</p>
+      <h2>Schlusskurse eintragen</h2><div class="card">
+        <p class="mute">Es gibt keinen Online-Abruf. Du trägst die Schlusskurse selbst ein, jeder Tag landet in der Kurshistorie, die so mit der Zeit wächst.</p>
+        <b>Einfügen</b>
+        <label for="pdate">Datum für Zeilen ohne eigenes Datum (Standard: gestern)</label><input type="date" id="pdate" value="${yesterdayIso()}" max="${todayIso()}">
+        <label for="paste">Eine Zeile je Wert: ISIN Kurs [Datum], z. B. IE00BK5BQT80 171,20</label>
+        <textarea id="paste" rows="${Math.max(cov.length, 3)}" spellcheck="false" placeholder="IE00BK5BQT80 171,20&#10;US67066G1040 120,50 27.11.2026"></textarea>
+        <div class="actions"><button class="primary" id="pparse">Prüfen</button></div>
+        <hr><b>Kurs-CSV (auch mehrere Tage, z. B. zum Auffüllen der Vergangenheit)</b>
+        <p class="mute">Spalten: <code>isin</code>, <code>price</code>, optional <code>date</code> (JJJJ-MM-TT), <code>currency</code> (nur EUR). Beispiel: <code>beispieldaten/beispiel_kurse.csv</code>.</p>
         <input type="file" id="pfile" accept=".csv,text/csv" hidden><button class="ghost" id="ppick">Kurs-CSV wählen</button></div>${priceHtml()}
-      ${state.pos.filter((p) => p.shares > 0).map((p) => `<div class="card"><b>${esc(p.name || p.isin)}</b><label>Kurs manuell (EUR)<input type="text" inputmode="decimal" data-manual="${esc(p.isin)}" placeholder="z. B. 123,45"></label></div>`).join('')}
+      <h2>Benchmarks</h2><div class="card">
+        <p class="mute">Vergleich in EUR über thesaurierende ETFs. Die Kurse trägst du wie oben für die ISIN ein. Bitte prüfe die ISINs.</p>
+        ${BENCHMARKS.map((b) => `<label for="bm-${b.id}">${b.label} (ISIN)</label><input type="text" id="bm-${b.id}" value="${esc(benchIsin(st, b.id))}" autocapitalize="characters" spellcheck="false">`).join('')}
+        <div class="actions"><button class="ghost" id="saveSettings">Speichern</button></div></div>
+      <h2>Kursabdeckung</h2><div class="card">${cov.map((c) => `<div class="row"><div>${esc(c.label)}<div class="small mute">${esc(c.isin)}</div></div><div>${c.points ? `${c.points} Kurse<div class="small mute">bis ${fmtDate(c.last)}</div>` : '<span class="warn">keine Kurse</span>'}</div></div>`).join('') || '<span class="mute">Importiere zuerst deine Buchungen.</span>'}</div>
       <h2>Daten</h2><div class="card"><p class="mute">${state.txs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div>`;
   },
 };
@@ -257,45 +265,16 @@ function priceHtml() {
     + (r.rows.length ? `<div class="actions"><button class="primary" id="pcommit">${r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen' : 'Kurse übernehmen'}</button><button class="ghost" id="pcancel">Abbrechen</button></div>` : '');
 }
 
-// ---------- Kursabruf mit Tageskontingent ----------
-function seriesList() {
-  const s = state.settings;
-  const held = new Set(state.pos.filter((p) => p.shares > 0).map((p) => p.isin));
-  const isins = [...new Set(state.txs.filter((t) => t.isin).map((t) => t.isin))];
-  const mk = (id, symbol, label) => ({ id, symbol, label, lastDate: state.history[id]?.lastDate ?? null, fetchedDay: state.history[id]?.fetchedDay ?? null });
-  const pos = isins.map((i) => mk(i, s.symbols[i], state.pos.find((p) => p.isin === i)?.name || i));
-  const bm = BENCHMARKS.map((b) => mk(benchId(b.id), s.benchmarks[b.id], b.label));
-  return [...pos.filter((p) => held.has(p.id)), ...bm, ...pos.filter((p) => !held.has(p.id))];
-}
-
-async function runUpdate() {
-  const s = state.settings, today = todayIso();
-  if (!s.apiKey) { state.message = { kind: 'err', html: 'Kein API-Schlüssel hinterlegt (Tab „Import“ → Kurshistorie per API).' }; state.tab = 'import'; return render(); }
-  const plan = planFetch({ series: seriesList(), used: quotaUsed(), limit: s.dailyLimit, today });
-  if (!plan.toFetch.length) { state.message = { kind: 'info', html: plan.budget === 0 ? 'Das Tageskontingent ist aufgebraucht. Morgen geht es weiter.' : 'Alle Reihen sind heute bereits aktuell.' }; return render(); }
-  const lines = plan.toFetch.map((x) => `${x.symbol}${x.lastDate ? ` (ab ${x.lastDate})` : ' (gesamte Historie)'}`).join('\n');
-  if (!confirm(`${plan.toFetch.length} Abruf(e) an ${new URL(QUOTE_HOST).host}:\n\n${lines}\n\nGesendet werden nur Symbole und Startdatum, keine Mengen oder Beträge.${plan.deferred.length ? `\n${plan.deferred.length} Reihe(n) folgen morgen (Tageskontingent).` : ''}\n\nFortfahren?`)) return;
-  state.busy = true; const fails = []; let ok = 0;
-  for (const x of plan.toFetch) {
-    s.quota = { day: today, used: quotaUsed() + 1 }; await db.saveSettings(s); // vor dem Abruf zählen: Fehlversuche kosten auch Kontingent
-    try {
-      const res = await fetchSeries(x.symbol, s.apiKey, x.lastDate);
-      for (const id of x.ids) { // gleiches Symbol (Position + Benchmark) teilt sich einen Abruf
-        const points = mergePoints(state.history[id]?.points, res.points);
-        await db.put('history', { id, points, lastDate: points.at(-1)[0], fetchedDay: today, symbol: x.symbol, currency: res.currency });
-      }
-      ok++;
-    } catch (err) {
-      fails.push(`${x.items.map((i) => i.label).join(' / ')} (${x.symbol}): ${err instanceof TypeError ? 'Netzwerkfehler oder vom Anbieter blockiert (CORS)' : err.message}`);
-    }
+// ---------- Kurse speichern ----------
+async function savePrices(rows) {
+  const byIsin = new Map();
+  for (const r of rows) byIsin.set(r.isin, [...(byIsin.get(r.isin) ?? []), [r.date, r.price]]);
+  for (const [isin, pts] of byIsin) {
+    const points = mergePoints(state.history[isin]?.points, pts);
+    state.history[isin] = { id: isin, points, lastDate: points.at(-1)[0] };
+    await db.put('history', state.history[isin]);
   }
-  state.busy = false; await load();
-  const later = plan.deferred.length ? `<br>${plan.deferred.length} Reihe(n) folgen morgen (Tageskontingent).` : '';
-  const miss = plan.missing.length ? `<br>${plan.missing.length} ohne Symbol übersprungen: ${plan.missing.map((m) => esc(m.label)).join(', ')}.` : '';
-  state.message = fails.length
-    ? { kind: 'err', html: `${ok} Reihe(n) aktualisiert, ${fails.length} fehlgeschlagen:<ul>${fails.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>${later}${miss}` }
-    : { kind: 'ok', html: `${ok} Reihe(n) aktualisiert.${later}${miss}` };
-  render();
+  await load();
 }
 
 // ---------- Ereignisse ----------
@@ -308,13 +287,14 @@ document.addEventListener('click', async (e) => {
   if (d.bench) { state.bench[d.bench] = !state.bench[d.bench]; return render(); }
   if (d.cat) { state.cat = d.cat; return render(); }
   if (d.metric) { state.metric = d.metric; return render(); }
-  if (b.id === 'update') return runUpdate();
   if (b.id === 'pick') $('#file').click();
   else if (b.id === 'ppick') $('#pfile').click();
   else if (b.id === 'pcancel') { state.priceResult = null; render(); }
-  else if (b.id === 'pcommit') {
-    for (const q of state.priceResult.rows) await db.put('quotes', q);
-    const n = state.priceResult.rows.length; state.priceResult = null; await load();
+  else if (b.id === 'pparse') {
+    state.priceResult = parsePastedPrices($('#paste').value, { defaultDate: $('#pdate').value || yesterdayIso(), today: todayIso(), knownIsins: coverage().map((c) => c.isin) });
+    render();
+  } else if (b.id === 'pcommit') {
+    const n = state.priceResult.rows.length; await savePrices(state.priceResult.rows); state.priceResult = null;
     state.message = { kind: 'ok', html: `${n} Kurs(e) übernommen.` }; state.tab = 'portfolio'; render();
   } else if (b.id === 'cancel') { state.importResult = null; render(); }
   else if (b.id === 'commit') {
@@ -323,12 +303,11 @@ document.addEventListener('click', async (e) => {
     state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.duplicates ? `, ${r.duplicates} bereits vorhanden` : ''}.` };
     state.tab = 'kpi'; render();
   } else if (b.id === 'saveSettings') {
-    const symbols = {};
-    for (const l of $('#syms').value.split('\n')) { const [k, v] = l.split('=').map((x) => x.trim()); if (k && v) symbols[k] = v; }
-    const benchmarks = Object.fromEntries(BENCHMARKS.map((x) => [x.id, $(`#bm-${x.id}`).value.trim()]));
-    const limit = Math.max(1, Math.min(800, Math.floor(Number($('#limit').value)) || 8));
-    state.settings = { ...state.settings, apiKey: $('#key').value.trim(), symbols, benchmarks, dailyLimit: limit };
-    await db.saveSettings(state.settings); state.message = { kind: 'ok', html: 'Einstellungen gespeichert.' }; render();
+    const benchmarks = {}, bad = [];
+    for (const x of BENCHMARKS) { const v = $(`#bm-${x.id}`).value.trim().toUpperCase(); if (ISIN_RE.test(v)) benchmarks[x.id] = v; else bad.push(x.label); }
+    if (bad.length) { state.message = { kind: 'err', html: `Keine gültige ISIN für: ${esc(bad.join(', '))} (12 Zeichen, z. B. IE00BK5BQT80).` }; return render(); }
+    state.settings = { ...state.settings, benchmarks };
+    await db.saveSettings(state.settings); state.message = { kind: 'ok', html: 'Benchmarks gespeichert.' }; render();
   } else if (b.id === 'wipe') {
     if (confirm('Wirklich alle lokal gespeicherten Daten löschen?')) { await db.deleteAll(); await load(); state.importResult = null; state.message = { kind: 'ok', html: 'Alle lokalen Daten gelöscht.' }; render(); }
   }
@@ -341,13 +320,9 @@ document.addEventListener('change', async (e) => {
     catch { state.importResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
     render();
   } else if (t.id === 'pfile' && t.files[0]) {
-    try { state.priceResult = parsePriceCsv(await t.files[0].text(), state.pos.map((p) => p.isin)); }
+    try { state.priceResult = parsePriceCsv(await t.files[0].text(), { defaultDate: yesterdayIso(), today: todayIso(), knownIsins: coverage().map((c) => c.isin) }); }
     catch { state.priceResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
     render();
-  } else if (t.dataset.manual) {
-    const v = Number(t.value.trim().replace(/\./g, '').replace(',', '.'));
-    if (!(v > 0)) { state.message = { kind: 'err', html: 'Bitte einen gültigen Kurs eingeben, z. B. 123,45.' }; render(); return; }
-    await db.put('quotes', { isin: t.dataset.manual, price: v, ts: Date.now(), source: 'manuell' }); await load(); render();
   }
 });
 

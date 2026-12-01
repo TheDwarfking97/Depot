@@ -20,7 +20,7 @@ nav button[aria-current=page]{color:var(--accent);font-weight:700}
 button.primary,.btn{min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 button.ghost{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--fg);font:inherit;cursor:pointer}
 button.danger{color:var(--neg);border-color:var(--neg)}
-input[type=text],input[type=password],input[type=number]{width:100%;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+input[type=text],input[type=password],input[type=number],input[type=date]{width:100%;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
 .msg{padding:10px 12px;border-radius:10px;margin:0 0 12px;border:1px solid}.msg.err{border-color:var(--neg);color:var(--neg)}.msg.ok{border-color:var(--pos);color:var(--pos)}.msg.info{border-color:var(--warn);color:var(--warn)}
 .msg ul{margin:6px 0 0;padding-left:18px;color:var(--fg)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -52,3 +52,4 @@ table.matrix tbody th{position:sticky;left:0;background:var(--card);width:48px;t
 table.matrix td.l0{color:var(--mute)}table.matrix td.l1{background:var(--l1)}table.matrix td.l2{background:var(--l2)}table.matrix td.l3{background:var(--l3)}table.matrix td.l4{background:var(--l4);color:#fff}
 table.matrix td.tot{font-weight:700;width:60px}
 .pos-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.pos-row .right{text-align:right;white-space:nowrap}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}

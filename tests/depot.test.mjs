@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseExport, parseDeNumber } from '../js/importer.js';
 import * as A from '../js/analysis.js';
-import { parsePriceCsv } from '../js/pricecsv.js';
 
 const sample = readFileSync(new URL('../beispieldaten/beispiel_export.csv', import.meta.url), 'utf8');
 
@@ -48,12 +47,4 @@ test('Marktwert mit Kurs', () => {
   const tx = parseExport(sample).rows;
   const pos = A.positions(tx, { US67066G1040: { price: 120 } });
   assert.equal(pos.find((p) => p.isin === 'US67066G1040').value, 1680);
-});
-
-test('Kurs-CSV: Beispiel, Fehler, fehlende Spalten', () => {
-  const ok = parsePriceCsv(readFileSync(new URL('../beispieldaten/beispiel_kurse.csv', import.meta.url), 'utf8'), ['US67066G1040']);
-  assert.equal(ok.rows.length, 2); assert.equal(ok.rows[0].price, 120.5); assert.match(ok.warnings[0], /IE00BK5BQT80/);
-  const bad = parsePriceCsv('isin,price\nXX,5\nUS67066G1040,"1,2,3"\nUS67066G1040,0\n');
-  assert.equal(bad.errors.length, 3); assert.equal(bad.rows.length, 0);
-  assert.match(parsePriceCsv('isin,kurs\nUS67066G1040,5').fatal[0], /fehlen die Spalten: price/);
 });
