@@ -113,6 +113,14 @@ test('Investiert: Matrix Jahre × Monate, Eingezahlt = Einzahlung + Sparplan', (
   const k = R.investKpis(ytx, '2026-06-15');
   assert.equal(k.paidIn, 601); assert.equal(k.invested, 301); assert.equal(k.savingsTotal, 101); assert.equal(k.investedYtd, 301);
 });
+test('Aufschlüsselung und Schalter für Sparplan', () => {
+  const t3 = [...ytx, tx({ date: '2026-02-02', type: 'deposit', typeRaw: 'Cash Transfer In', amount: 1000 }), tx({ date: '2026-02-03', type: 'withdrawal', typeRaw: 'Cash Transfer Out', amount: -300 })];
+  const bd = R.paidInBreakdown(t3, '2026-06-15');
+  assert.deepEqual(bd.map((r) => [r.label, r.amount, r.count]), [['Cash Transfer In', 1000, 1], ['Einzahlung', 500, 1], ['Sparplan-Käufe', 101, 1], ['Cash Transfer Out', -300, 1]].map((r) => r));
+  assert.equal(R.investKpis(t3, '2026-06-15').paidIn, 500 + 1000 - 300 + 101);
+  assert.equal(R.investKpis(t3, '2026-06-15', { savingsPaidIn: false }).paidIn, 500 + 1000 - 300);
+  assert.equal(R.investMatrix(t3, 'paidIn', '2026-06-15', { savingsPaidIn: false }).rows[0].cells[3], 0);
+});
 test('Investiert zieht Verkäufe und Eingezahlt Auszahlungen ab', () => {
   const t2 = [...ytx, tx({ date: '2026-05-02', type: 'sell', shares: 1, price: 50, amount: 50, fee: 1 }), tx({ date: '2026-05-03', type: 'withdrawal', amount: -40 })];
   const k = R.investKpis(t2, '2026-06-15');

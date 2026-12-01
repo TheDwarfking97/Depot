@@ -42,16 +42,33 @@ export function monthlyComparison(txs, cat, today) {
 }
 
 const isSavings = (t) => t.type === 'buy' && String(t.typeRaw).toLowerCase() === 'savings plan';
-export const MATRIX_METRICS = {
-  // Eingezahlt = Einzahlungen + Sparplan-Beiträge − Auszahlungen
-  paidIn: { label: 'Eingezahlt', f: (t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : isSavings(t) ? -t.amount + t.fee : 0) },
-  // Investiert = alle Käufe − alle Verkäufe
-  invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : t.type === 'sell' ? -(t.amount - t.fee) : 0) },
-};
+// Eingezahlt = Einzahlungen + (optional) Sparplan-Beiträge − Auszahlungen; Investiert = alle Käufe − alle Verkäufe.
+// savingsPaidIn=false, wenn Sparplan-Käufe schon über Cash Transfers/Einzahlungen finanziert und dort gezählt sind.
+export function metricFns(opts = {}) {
+  const sp = opts.savingsPaidIn !== false;
+  return {
+    paidIn: { label: 'Eingezahlt', f: (t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : sp && isSavings(t) ? -t.amount + t.fee : 0) },
+    invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : t.type === 'sell' ? -(t.amount - t.fee) : 0) },
+  };
+}
+export const MATRIX_METRICS = metricFns();
+
+// Woraus sich „Eingezahlt“ zusammensetzt (je Buchungstyp), zur Plausibilitätsprüfung.
+export function paidInBreakdown(txs, today) {
+  const rows = new Map();
+  const add = (label, amount) => { const r = rows.get(label) ?? { label, amount: 0, count: 0 }; r.amount += amount; r.count++; rows.set(label, r); };
+  for (const t of txs) {
+    if (t.date > today) continue;
+    if (t.type === 'deposit') add(t.typeRaw || 'Einzahlung', t.amount);
+    else if (t.type === 'withdrawal') add(t.typeRaw || 'Auszahlung', -Math.abs(t.amount));
+    else if (isSavings(t)) add('Sparplan-Käufe', -t.amount + t.fee);
+  }
+  return [...rows.values()].sort((a, b) => b.amount - a.amount);
+}
 
 // Zeilen = Jahre (neuestes oben), Spalten = Monate. Level 0..4 für die Farbabstufung.
-export function investMatrix(txs, metric, today) {
-  const f = MATRIX_METRICS[metric].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
+export function investMatrix(txs, metric, today, opts = {}) {
+  const f = metricFns(opts)[metric].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
   const y0 = txs.length ? Math.min(...txs.map((t) => Number(t.date.slice(0, 4)))) : y1;
   const sums = {};
   for (let y = y0; y <= y1; y++) sums[y] = Array(12).fill(0);
@@ -67,10 +84,10 @@ export function investMatrix(txs, metric, today) {
   return { rows, max };
 }
 
-export function investKpis(txs, today) {
+export function investKpis(txs, today, opts = {}) {
   const sum = (f, from = '0000-00-00') => txs.reduce((s, t) => (t.date >= from && t.date <= today ? s + f(t) : s), 0);
   const y = today.slice(0, 4), from12 = addDays(addMonths(today, -12), 1);
-  const P = MATRIX_METRICS.paidIn.f, I = MATRIX_METRICS.invested.f;
+  const M = metricFns(opts), P = M.paidIn.f, I = M.invested.f;
   return {
     paidIn: sum(P), paidInYtd: sum(P, `${y}-01-01`), paidInAvg12: sum(P, from12) / 12,
     invested: sum(I), investedYtd: sum(I, `${y}-01-01`), investedAvg12: sum(I, from12) / 12,

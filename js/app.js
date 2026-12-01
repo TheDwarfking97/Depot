@@ -11,7 +11,7 @@ import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, es
 const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore' }, allTxs: [],
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true }, allTxs: [],
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
 };
@@ -20,6 +20,7 @@ const $ = (s) => document.querySelector(s);
 const msg = (kind, html) => `<div class="msg ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${html}</div>`;
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const orDash = (x, f) => (x === null || x === undefined || Number.isNaN(x) ? '–' : f(x));
+const ro = () => ({ savingsPaidIn: state.settings.savingsPaidIn });
 const yesterdayIso = () => S.addDays(todayIso(), -1);
 const bmPoints = (id) => state.history[benchIsin(state.settings, id)]?.points;
 
@@ -101,7 +102,7 @@ const views = {
     const w = seriesWindow();
     let perf = '', cmp = '';
     const ttm = R.sumRange(state.txs, 'income', S.addDays(today, -365), today);
-    const inv = R.investKpis(state.txs, today);
+    const inv = R.investKpis(state.txs, today, ro());
     const costs = R.sumRange(state.txs, 'fee', '0000-00-00', today) + R.sumRange(state.txs, 'tax', '0000-00-00', today);
     if (w) {
       const { s, r } = w, end = r.end, all = S.periodStats(s.total, 0, end), days = S.daysBetween(s.dates[0], s.dates[end]);
@@ -209,7 +210,7 @@ const views = {
 
   invest() {
     if (!state.txs.length) return needData();
-    const today = todayIso(), k = R.investKpis(state.txs, today), mx = R.investMatrix(state.txs, state.metric, today);
+    const today = todayIso(), k = R.investKpis(state.txs, today, ro()), mx = R.investMatrix(state.txs, state.metric, today, ro()), bd = R.paidInBreakdown(state.txs, today);
     return `<div class="grid">
       ${kpi('Eingezahlt', fmtEur0(k.paidIn), '', `Einzahlungen + Sparplan, davon Sparplan ${fmtEur0(k.savingsTotal)}`)}
       ${kpi('Investiert', fmtEur0(k.invested), '', 'alle Käufe minus alle Verkäufe')}
@@ -218,7 +219,14 @@ const views = {
       <h2>Monate im Jahresvergleich</h2>${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
       <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
       ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : Math.abs(v) < 0.5 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
-      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Dunklere Felder = mehr Kapital.</p>`;
+      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Dunklere Felder = mehr Kapital.</p>
+      <h2>Woraus „Eingezahlt“ besteht</h2><div class="card">
+        ${bd.map((r) => `<div class="row"><div>${esc(r.label)}<div class="small mute">${r.count} Buchung(en)${r.label === 'Sparplan-Käufe' && !state.settings.savingsPaidIn ? ' · nicht mitgezählt' : ''}</div></div><div class="${cls(r.amount)}">${fmtEur0(r.amount)}</div></div>`).join('') || '<span class="mute">Keine Einzahlungen gefunden.</span>'}
+        <div class="row"><div><b>Eingezahlt</b></div><div><b>${fmtEur0(k.paidIn)}</b></div></div>
+        <label>Sparplan-Käufe als Einzahlung zählen</label>
+        ${chips([['yes', 'Ja'], ['no', 'Nein']], state.settings.savingsPaidIn ? 'yes' : 'no', 'savings')}
+        <p class="small mute">Wähle „Nein“, wenn das Geld für den Sparplan schon über „Cash Transfer In“ oder „Deposit“ gezählt ist, sonst würde es doppelt zählen.</p>
+        <p class="small mute">Plausibilität: Eingezahlt minus Investiert = <b>${fmtEur0(k.paidIn - k.invested)}</b>. Das sollte ungefähr dem Bargeld im Scalable-Verrechnungskonto entsprechen (zuzüglich Erträge, abzüglich Kosten). Weicht es stark ab, zählt etwas doppelt.</p></div>`;
   },
 
   import() {
@@ -292,6 +300,7 @@ document.addEventListener('click', async (e) => {
   if (d.bench) { state.bench[d.bench] = !state.bench[d.bench]; return render(); }
   if (d.cat) { state.cat = d.cat; return render(); }
   if (d.metric) { state.metric = d.metric; return render(); }
+  if (d.savings) { state.settings = { ...state.settings, savingsPaidIn: d.savings === 'yes' }; await db.saveSettings(state.settings); await load(); return render(); }
   if (d.transfers) { state.settings = { ...state.settings, transfers: d.transfers }; await db.saveSettings(state.settings); await load(); return render(); }
   if (b.id === 'pick') $('#file').click();
   else if (b.id === 'ppick') $('#pfile').click();
