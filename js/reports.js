@@ -41,10 +41,12 @@ export function monthlyComparison(txs, cat, today) {
   return { year: y, cur: cur.map((v, i) => (i < curM ? v : null)), prev };
 }
 
+const isSavings = (t) => t.type === 'buy' && String(t.typeRaw).toLowerCase() === 'savings plan';
 export const MATRIX_METRICS = {
-  deposit: { label: 'Einzahlungen', f: (t) => (t.type === 'deposit' ? t.amount : 0) },
-  invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : 0) },
-  savings: { label: 'Sparplan', f: (t) => (t.type === 'buy' && t.typeRaw === 'Savings plan' ? -t.amount + t.fee : 0) },
+  // Eingezahlt = Einzahlungen + Sparplan-Beiträge − Auszahlungen
+  paidIn: { label: 'Eingezahlt', f: (t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : isSavings(t) ? -t.amount + t.fee : 0) },
+  // Investiert = alle Käufe − alle Verkäufe
+  invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : t.type === 'sell' ? -(t.amount - t.fee) : 0) },
 };
 
 // Zeilen = Jahre (neuestes oben), Spalten = Monate. Level 0..4 für die Farbabstufung.
@@ -66,15 +68,12 @@ export function investMatrix(txs, metric, today) {
 }
 
 export function investKpis(txs, today) {
-  const sum = (f, from = '0000-00-00', to = today) => txs.reduce((s, t) => (t.date >= from && t.date <= to ? s + f(t) : s), 0);
-  const deposits = sum((t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : 0));
-  const bought = sum(MATRIX_METRICS.invested.f);
-  const sold = sum((t) => (t.type === 'sell' ? t.amount - t.fee : 0));
-  const y = today.slice(0, 4);
+  const sum = (f, from = '0000-00-00') => txs.reduce((s, t) => (t.date >= from && t.date <= today ? s + f(t) : s), 0);
+  const y = today.slice(0, 4), from12 = addDays(addMonths(today, -12), 1);
+  const P = MATRIX_METRICS.paidIn.f, I = MATRIX_METRICS.invested.f;
   return {
-    deposits, bought, netInvested: bought - sold,
-    savingsTotal: sum(MATRIX_METRICS.savings.f),
-    ytdInvested: sum(MATRIX_METRICS.invested.f, `${y}-01-01`),
-    avgMonthly12: sum(MATRIX_METRICS.invested.f, addDays(addMonths(today, -12), 1)) / 12,
+    paidIn: sum(P), paidInYtd: sum(P, `${y}-01-01`), paidInAvg12: sum(P, from12) / 12,
+    invested: sum(I), investedYtd: sum(I, `${y}-01-01`), investedAvg12: sum(I, from12) / 12,
+    savingsTotal: sum((t) => (isSavings(t) ? -t.amount + t.fee : 0)),
   };
 }

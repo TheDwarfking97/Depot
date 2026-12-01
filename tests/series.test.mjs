@@ -102,14 +102,22 @@ test('Erträge: YTD, Vorjahr, Monatsvergleich', () => {
   assert.equal(m.cur[2], 12); assert.equal(m.prev[2], 10); assert.equal(m.cur[6], null); assert.equal(m.prev[10], 7);
   assert.equal(R.sameDayLastYear('2024-02-29'), '2023-02-28');
 });
-test('Investiert: Matrix Jahre × Monate', () => {
+test('Investiert: Matrix Jahre × Monate, Eingezahlt = Einzahlung + Sparplan', () => {
   const m = R.investMatrix(ytx, 'invested', '2026-06-15');
   assert.deepEqual(m.rows.map((r) => r.year), [2026, 2025]);
   assert.equal(m.rows[0].cells[3], 301); assert.equal(m.rows[0].cells[6], null); assert.equal(m.rows[0].levels[3], 4);
-  assert.equal(R.investMatrix(ytx, 'savings', '2026-06-15').rows[0].cells[3], 101);
-  assert.equal(R.investMatrix(ytx, 'deposit', '2026-06-15').rows[1].cells[11], 500);
+  const p = R.investMatrix(ytx, 'paidIn', '2026-06-15');
+  assert.equal(p.rows[0].cells[3], 101); // nur Sparplan (100 + 1 Gebühr), der normale Kauf zählt nicht als Einzahlung
+  assert.equal(p.rows[1].cells[11], 500); // Einzahlung
+  assert.ok(!('savings' in R.MATRIX_METRICS) && !('deposit' in R.MATRIX_METRICS));
   const k = R.investKpis(ytx, '2026-06-15');
-  assert.equal(k.deposits, 500); assert.equal(k.bought, 301); assert.equal(k.savingsTotal, 101);
+  assert.equal(k.paidIn, 601); assert.equal(k.invested, 301); assert.equal(k.savingsTotal, 101); assert.equal(k.investedYtd, 301);
+});
+test('Investiert zieht Verkäufe und Eingezahlt Auszahlungen ab', () => {
+  const t2 = [...ytx, tx({ date: '2026-05-02', type: 'sell', shares: 1, price: 50, amount: 50, fee: 1 }), tx({ date: '2026-05-03', type: 'withdrawal', amount: -40 })];
+  const k = R.investKpis(t2, '2026-06-15');
+  assert.equal(k.invested, 301 - 49); assert.equal(k.paidIn, 601 - 40);
+  assert.equal(R.investMatrix(t2, 'invested', '2026-06-15').rows[0].cells[4], -49);
 });
 test('Beispieldatei durchläuft die Pipeline ohne Kurse', () => {
   const rows = parseExport(readFileSync(new URL('../beispieldaten/beispiel_export.csv', import.meta.url), 'utf8')).rows;

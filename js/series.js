@@ -62,7 +62,7 @@ export function twrIndex(values, flows, incomes) {
 }
 
 export function buildSeries(txs, history = {}, quotes = {}) {
-  const KINDS = ['buy', 'sell', 'distribution', 'dividend'];
+  const KINDS = ['buy', 'sell', 'distribution', 'dividend', 'transferIn', 'transferOut'];
   const ev = txs.filter((t) => t.isin && KINDS.includes(t.type))
     .sort((a, b) => (a.date + a.time + a.key).localeCompare(b.date + b.time + b.key));
   if (!ev.length) return { dates: [], total: null, byIsin: {}, isins: [] };
@@ -92,7 +92,12 @@ export function buildSeries(txs, history = {}, quotes = {}) {
       const t = ev[e++];
       if (t.type === 'buy') { sh[t.isin] += t.shares; fl[t.isin] = (fl[t.isin] ?? 0) + (-t.amount + t.fee); }
       else if (t.type === 'sell') { sh[t.isin] -= t.shares; fl[t.isin] = (fl[t.isin] ?? 0) - (t.amount - t.fee); }
-      else inc[t.isin] = (inc[t.isin] ?? 0) + t.amount;
+      else if (t.type === 'transferIn' || t.type === 'transferOut') {
+        // Depotübertrag = Zahlungsstrom in Höhe des Wertes (Zeilenkurs, sonst Marktkurs des Tages)
+        const v = t.shares * (t.price > 0 ? t.price : pricers[t.isin](t.date) ?? 0);
+        if (t.type === 'transferIn') { sh[t.isin] += t.shares; fl[t.isin] = (fl[t.isin] ?? 0) + v; }
+        else { sh[t.isin] -= t.shares; fl[t.isin] = (fl[t.isin] ?? 0) - v; }
+      } else inc[t.isin] = (inc[t.isin] ?? 0) + t.amount;
       sh[t.isin] = round8(sh[t.isin]);
     }
     let tv = 0, tf = 0, ti = 0;
@@ -181,6 +186,7 @@ export function xirrFromTxs(txs, endValue, endDate) {
     if (t.type === 'buy') cfs.push({ date: t.date, amount: t.amount - t.fee });
     else if (t.type === 'sell') cfs.push({ date: t.date, amount: t.amount - t.fee });
     else if (t.type === 'distribution' || t.type === 'dividend') cfs.push({ date: t.date, amount: t.amount });
+    else if ((t.type === 'transferIn' || t.type === 'transferOut') && t.price > 0) cfs.push({ date: t.date, amount: (t.type === 'transferIn' ? -1 : 1) * t.shares * t.price });
   }
   if (endValue > 0) cfs.push({ date: endDate, amount: endValue });
   return xirr(cfs);

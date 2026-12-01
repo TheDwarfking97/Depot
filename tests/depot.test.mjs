@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseExport, parseDeNumber } from '../js/importer.js';
 import * as A from '../js/analysis.js';
+import * as S from '../js/series.js';
+const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} !≈ ${b}`);
 
 const sample = readFileSync(new URL('../beispieldaten/beispiel_export.csv', import.meta.url), 'utf8');
 
@@ -47,4 +49,32 @@ test('Marktwert mit Kurs', () => {
   const tx = parseExport(sample).rows;
   const pos = A.positions(tx, { US67066G1040: { price: 120 } });
   assert.equal(pos.find((p) => p.isin === 'US67066G1040').value, 1680);
+});
+
+import { summarizeErrors, typeOf } from '../js/importer.js';
+const HEAD = 'date,time,status,reference,description,assetType,type,isin,shares,price,amount,fee,tax,currency\r\n';
+test('Cash Transfer In/Out und Security transfer werden erkannt', () => {
+  const csv = HEAD
+    + '2026-01-02,1:00:00,Executed,,,Cash,Cash Transfer In,,,,"500,00","0,00",,EUR\r\n'
+    + '2026-01-03,1:00:00,Executed,,,Cash,Cash Transfer Out,,,,"-200,00","0,00",,EUR\r\n'
+    + '2026-01-04,1:00:00,Executed,,ETF A,Security,Security transfer,IE00BK5BQT80,"10","100,00",,,,EUR\r\n'
+    + '2026-01-05,1:00:00,Executed,,ETF A,Security,security transfer,IE00BK5BQT80,"-4",,,,,EUR\r\n';
+  const r = parseExport(csv);
+  assert.equal(r.errors.length, 0);
+  assert.deepEqual(r.rows.map((x) => x.type), ['deposit', 'withdrawal', 'transferIn', 'transferOut']);
+  assert.equal(r.rows[3].shares, 4); assert.equal(r.rows[3].amount, 0);
+  assert.match(r.warnings.at(-1), /2 Depotübertrag.*nicht mitgerechnet/);
+  assert.equal(typeOf('CASH TRANSFER IN'), 'deposit');
+  const pos = A.positions(r.rows)[0];
+  assert.equal(pos.shares, 6); assert.equal(pos.cost, 600); assert.equal(pos.realized, 0);
+  const s = S.buildSeries(r.rows, { IE00BK5BQT80: { points: [['2026-01-04', 100], ['2026-01-05', 110]] } });
+  near(s.total.index.at(-1), 110, 1e-6); // +10 % trotz Ein-/Auslieferung (Zahlungsströme neutral)
+});
+test('Depotübertrag ohne Stückzahl und gruppierte Typfehler', () => {
+  const bad = parseExport(HEAD + '2026-01-04,1:00:00,Executed,,X,Security,Security transfer,IE00BK5BQT80,,,,,,EUR\r\n'
+    + '2026-01-04,1:00:00,Executed,,,Cash,Foo,,,,"1,00",,,EUR\r\n2026-01-05,1:00:00,Executed,,,Cash,Foo,,,,"1,00",,,EUR\r\n');
+  assert.ok(bad.errors.some((e) => e.col === 'shares' && /Depotübertrag/.test(e.msg)));
+  const sum = summarizeErrors(bad.errors);
+  assert.ok(sum.shown.some((l) => /„Foo“ in 2 Zeile\(n\)/.test(l)));
+  assert.equal(sum.more, 0);
 });

@@ -7,7 +7,12 @@ export const KNOWN_TYPES = {
   'Distribution': 'distribution', 'Dividend': 'dividend',
   'Deposit': 'deposit', 'Withdrawal': 'withdrawal',
   'Fee': 'fee', 'Tax': 'tax', 'Interest': 'interest',
+  'Cash Transfer In': 'deposit', 'Cash Transfer Out': 'withdrawal',
+  // Depotübertrag: Richtung folgt aus dem Vorzeichen der Stückzahl (+ Einlieferung, − Auslieferung)
+  'Security transfer': 'securityTransfer',
 };
+const LOOKUP = new Map(Object.entries(KNOWN_TYPES).map(([k, v]) => [k.toLowerCase(), v]));
+export const typeOf = (raw) => LOOKUP.get(String(raw ?? '').trim().toLowerCase());
 const TRADE = new Set(['buy', 'sell']);
 
 // Deutsches Zahlenformat: Dezimalkomma, Punkt als Tausendertrenner. Streng, damit "5,921,364" auffällt.
@@ -49,6 +54,7 @@ export function parseExport(text) {
   if (!body.length) { res.fatal.push('Die Datei enthält nur eine Kopfzeile, aber keine Buchungen.'); return res; }
 
   const seen = new Map();
+  let transfers = 0;
   res.total = body.length;
   for (const { line, cells } of body) {
     const get = (c) => (c in idx ? (cells[idx[c]] ?? '').trim() : '');
@@ -65,7 +71,8 @@ export function parseExport(text) {
     const time = get('time');
     if (time && !validTime(time)) err('time', `„${time}“ ist keine gültige Uhrzeit (erwartet H:MM:SS).`);
     const typeRaw = get('type');
-    const type = KNOWN_TYPES[typeRaw];
+    let type = typeOf(typeRaw);
+    const isTransfer = type === 'securityTransfer';
     if (!type) err('type', `Unbekannter Buchungstyp „${typeRaw}“.`);
     const nums = {};
     for (const c of ['shares', 'price', 'amount', 'fee', 'tax']) {
@@ -73,7 +80,13 @@ export function parseExport(text) {
       if (r.error) err(c, `„${get(c)}“ ist keine gültige Zahl (erwartet z. B. 1.234,56).`);
       nums[c] = r.empty ? null : r.value;
     }
-    if (nums.amount === null && !errs.some((e) => e.col === 'amount')) err('amount', 'Betrag fehlt.');
+    if (nums.amount === null && !isTransfer && !errs.some((e) => e.col === 'amount')) err('amount', 'Betrag fehlt.');
+    if (isTransfer) {
+      if (!get('isin')) err('isin', 'ISIN fehlt bei einem Depotübertrag.');
+      if (nums.shares === null && !errs.some((e) => e.col === 'shares')) err('shares', 'Stückzahl fehlt bei einem Depotübertrag.');
+      else if (nums.shares === 0) err('shares', 'Stückzahl 0 bei einem Depotübertrag.');
+      else if (nums.shares !== null) { type = nums.shares < 0 ? 'transferOut' : 'transferIn'; nums.shares = Math.abs(nums.shares); transfers++; }
+    }
     const currency = get('currency');
     if (currency !== 'EUR') err('currency', `Währung „${currency}“ wird nicht unterstützt (nur EUR).`);
     if (type && TRADE.has(type)) {
@@ -93,11 +106,23 @@ export function parseExport(text) {
     res.rows.push({
       key: `${base}#${n}`, date, time: normTime(time), type, typeRaw, description: get('description'),
       isin: get('isin'), reference: get('reference'), assetType: get('assetType'),
-      shares: nums.shares, price: nums.price, amount: nums.amount, fee: nums.fee ?? 0, tax: nums.tax ?? 0, currency,
+      shares: nums.shares, price: nums.price, amount: nums.amount ?? 0, fee: nums.fee ?? 0, tax: nums.tax ?? 0, currency,
     });
   }
   res.errorLines = new Set(res.errors.map((e) => e.line)).size;
+  if (transfers) res.warnings.push(`${transfers} Depotübertrag/-überträge erkannt. Sie werden standardmäßig nicht mitgerechnet, weil die ursprünglichen Käufe meist schon in der Historie stehen (Einstellung unter „Import“ → Depotüberträge).`);
   return res;
+}
+
+// Fasst Typfehler je Wert zusammen („… in 12 Zeilen“), damit die Liste lesbar bleibt.
+export function summarizeErrors(errors, limit = 20) {
+  const groups = new Map(), singles = [];
+  for (const e of errors) {
+    if (e.col === 'type') groups.set(e.value, [...(groups.get(e.value) ?? []), e.line]);
+    else singles.push(formatError(e));
+  }
+  const out = [...groups].map(([v, ls]) => `Unbekannter Buchungstyp „${v}“ in ${ls.length} Zeile(n), z. B. Zeile ${ls.slice(0, 3).join(', ')}.`).concat(singles);
+  return { shown: out.slice(0, limit), more: Math.max(out.length - limit, 0) };
 }
 
 export function formatError(e) {

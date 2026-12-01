@@ -1,4 +1,4 @@
-import { parseExport, formatError, KNOWN_TYPES } from './importer.js';
+import { parseExport, formatError, summarizeErrors } from './importer.js';
 import * as db from './db.js';
 import * as A from './analysis.js';
 import * as S from './series.js';
@@ -11,8 +11,8 @@ import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, es
 const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS } },
-  period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'invested',
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore' }, allTxs: [],
+  period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
 };
 const BM_CLS = { ftse: 'c1', sp500: 'c2', dax: 'c3' };
@@ -24,7 +24,7 @@ const yesterdayIso = () => S.addDays(todayIso(), -1);
 const bmPoints = (id) => state.history[benchIsin(state.settings, id)]?.points;
 
 async function load() {
-  state.txs = (await db.getAll('transactions')).map((t) => ({ ...t, type: KNOWN_TYPES[t.typeRaw] ?? t.type }));
+  state.allTxs = (await db.getAll('transactions')).map((t) => ({ ...t, type: t.typeRaw === 'Dividend' ? 'dividend' : t.type })); // alte Importe: Dividende getrennt führen
   state.history = Object.fromEntries((await db.getAll('history')).map((h) => [h.id, h]));
   // Früher einzeln gespeicherte Kurse (manuell/CSV) in die Historie übernehmen.
   const oldQuotes = await db.getAll('quotes');
@@ -35,6 +35,8 @@ async function load() {
   }
   if (oldQuotes.length) await db.clearStore('quotes');
   state.settings = await db.getSettings();
+  // Depotüberträge verschieben nur Bestände, die Käufe stehen schon in der Historie: standardmäßig ausklammern.
+  state.txs = state.settings.transfers === 'include' ? state.allTxs : state.allTxs.filter((t) => t.type !== 'transferIn' && t.type !== 'transferOut');
   recompute();
 }
 function recompute() {
@@ -136,13 +138,13 @@ const views = {
       <h2>Erträge & Kosten</h2><div class="grid">
         ${kpi('Dividendenrendite', t.value ? fmtPctPlain(ttm / t.value) : '–', '', `letzte 12 Monate, auf Marktwert · ${fmtEur(ttm)}`)}
         ${kpi('Rendite auf Einstand', t.cost ? fmtPctPlain(ttm / t.cost) : '–', '', 'Yield on Cost, 12 Monate')}
-        ${kpi('Gebühren + Steuern', fmtEur(costs), '', inv.deposits > 0 ? `${fmtPctPlain(costs / inv.deposits)} der Einzahlungen` : '')}
+        ${kpi('Gebühren + Steuern', fmtEur(costs), '', inv.paidIn > 0 ? `${fmtPctPlain(costs / inv.paidIn)} des eingezahlten Kapitals` : '')}
         ${kpi('Erträge gesamt', fmtEur(t.distributions))}</div>
       <h2>Aufbau</h2><div class="grid">
         ${kpi('Positionen', al.items.length)}
         ${kpi('Größte Position', top ? fmtPctPlain(top.share) : '–', '', top ? esc(top.name || top.isin) : '')}
-        ${kpi('Investiert Ø/Monat', fmtEur0(inv.avgMonthly12), '', 'Käufe, letzte 12 Monate')}
-        ${kpi('Eingezahlt netto', fmtEur0(inv.deposits))}</div>`;
+        ${kpi('Investiert Ø/Monat', fmtEur0(inv.investedAvg12), '', 'Käufe minus Verkäufe, 12 Monate')}
+        ${kpi('Eingezahlt', fmtEur0(inv.paidIn), '', 'Einzahlungen + Sparplan')}</div>`;
   },
 
   portfolio() {
@@ -209,14 +211,14 @@ const views = {
     if (!state.txs.length) return needData();
     const today = todayIso(), k = R.investKpis(state.txs, today), mx = R.investMatrix(state.txs, state.metric, today);
     return `<div class="grid">
-      ${kpi('Eingezahlt (netto)', fmtEur0(k.deposits))}
-      ${kpi('Investiert (Käufe)', fmtEur0(k.bought), '', `davon Sparplan ${fmtEur0(k.savingsTotal)}`)}
-      ${kpi('Netto investiert', fmtEur0(k.netInvested), '', 'Käufe abzüglich Verkäufe')}
-      ${kpi('Investiert YTD', fmtEur0(k.ytdInvested), '', `Ø ${fmtEur0(k.avgMonthly12)} pro Monat (12 M.)`)}</div>
+      ${kpi('Eingezahlt', fmtEur0(k.paidIn), '', `Einzahlungen + Sparplan, davon Sparplan ${fmtEur0(k.savingsTotal)}`)}
+      ${kpi('Investiert', fmtEur0(k.invested), '', 'alle Käufe minus alle Verkäufe')}
+      ${kpi('Eingezahlt YTD', fmtEur0(k.paidInYtd), '', `Ø ${fmtEur0(k.paidInAvg12)} pro Monat (12 M.)`)}
+      ${kpi('Investiert YTD', fmtEur0(k.investedYtd), '', `Ø ${fmtEur0(k.investedAvg12)} pro Monat (12 M.)`)}</div>
       <h2>Monate im Jahresvergleich</h2>${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
       <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
-      ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : v === 0 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
-      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben. Dunklere Felder = mehr Kapital.</p>`;
+      ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : Math.abs(v) < 0.5 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
+      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Dunklere Felder = mehr Kapital.</p>`;
   },
 
   import() {
@@ -225,8 +227,8 @@ const views = {
     if (r) {
       if (r.fatal.length) result = msg('err', `<b>Import nicht möglich</b><ul>${r.fatal.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`);
       else {
-        const shown = r.errors.slice(0, 20);
-        result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${shown.map((e) => `<li>${esc(formatError(e))}</li>`).join('')}${r.errors.length > shown.length ? `<li>… und ${r.errors.length - shown.length} weitere</li>` : ''}</ul>`) : '')
+        const sum = summarizeErrors(r.errors);
+        result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${sum.shown.map((e) => `<li>${esc(e)}</li>`).join('')}${sum.more ? `<li>… und ${sum.more} weitere</li>` : ''}</ul>`) : '')
           + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
           + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige Buchung(en) bereit${r.skipped ? `, ${r.skipped} nicht ausgeführte übersprungen` : ''}.`)
           + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren'}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
@@ -251,7 +253,10 @@ const views = {
         ${BENCHMARKS.map((b) => `<label for="bm-${b.id}">${b.label} (ISIN)</label><input type="text" id="bm-${b.id}" value="${esc(benchIsin(st, b.id))}" autocapitalize="characters" spellcheck="false">`).join('')}
         <div class="actions"><button class="ghost" id="saveSettings">Speichern</button></div></div>
       <h2>Kursabdeckung</h2><div class="card">${cov.map((c) => `<div class="row"><div>${esc(c.label)}<div class="small mute">${esc(c.isin)}</div></div><div>${c.points ? `${c.points} Kurse<div class="small mute">bis ${fmtDate(c.last)}</div>` : '<span class="warn">keine Kurse</span>'}</div></div>`).join('') || '<span class="mute">Importiere zuerst deine Buchungen.</span>'}</div>
-      <h2>Daten</h2><div class="card"><p class="mute">${state.txs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div>`;
+      <h2>Depotüberträge</h2><div class="card">
+        <p class="mute">${state.allTxs.filter((t) => t.type === 'transferIn' || t.type === 'transferOut').length} Depotübertrag/-überträge (Security transfer) in den Daten. Stehen die Käufe dieser Werte schon in der Historie, würden Überträge den Bestand verdoppeln. Darum werden sie standardmäßig ignoriert.</p>
+        ${chips([['ignore', 'Ignorieren'], ['include', 'Mitrechnen']], st.transfers, 'transfers')}</div>
+      <h2>Daten</h2><div class="card"><p class="mute">${state.allTxs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div>`;
   },
 };
 
@@ -287,6 +292,7 @@ document.addEventListener('click', async (e) => {
   if (d.bench) { state.bench[d.bench] = !state.bench[d.bench]; return render(); }
   if (d.cat) { state.cat = d.cat; return render(); }
   if (d.metric) { state.metric = d.metric; return render(); }
+  if (d.transfers) { state.settings = { ...state.settings, transfers: d.transfers }; await db.saveSettings(state.settings); await load(); return render(); }
   if (b.id === 'pick') $('#file').click();
   else if (b.id === 'ppick') $('#pfile').click();
   else if (b.id === 'pcancel') { state.priceResult = null; render(); }
