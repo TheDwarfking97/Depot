@@ -20,7 +20,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Datum `YYYY-MM-DD`, Uhrzeit `H:MM:SS` (Stunde ohne führende Null möglich).
 - Zahlen im deutschen Format: Dezimalkomma, Punkt als Tausendertrenner (`"1.715,34"`), daher gequotet.
 - Vorzeichen: Käufe/Sparplan/Gebühren negativ, Verkäufe/Einzahlungen/Ausschüttungen positiv.
-- `type`-Werte u. a.: `Buy`, `Sell`, `Savings plan`, `Distribution`, `Deposit`, `Fee`. Unbekannte Werte melden, nicht ignorieren.
+- `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen, Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
 - Leere Felder sind normal (z. B. `isin`, `shares`, `price`, `tax` bei Cash-Buchungen).
 
 ## Fehlermeldungen beim Import

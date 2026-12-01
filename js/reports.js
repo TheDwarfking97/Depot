@@ -44,7 +44,7 @@ export function monthlyComparison(txs, cat, today) {
 export const MATRIX_METRICS = {
   deposit: { label: 'Einzahlungen', f: (t) => (t.type === 'deposit' ? t.amount : 0) },
   invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : 0) },
-  savings: { label: 'Sparplan', f: (t) => (t.type === 'buy' && t.typeRaw === 'Savings plan' ? -t.amount + t.fee : 0) },
+  savings: { label: 'Sparplan', f: (t) => (t.type === 'buy' && String(t.typeRaw).toLowerCase() === 'savings plan' ? -t.amount + t.fee : 0) },
 };
 
 // Zeilen = Jahre (neuestes oben), Spalten = Monate. Level 0..4 für die Farbabstufung.

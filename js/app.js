@@ -1,4 +1,4 @@
-import { parseExport, formatError, KNOWN_TYPES } from './importer.js';
+import { parseExport, formatError, summarizeErrors } from './importer.js';
 import * as db from './db.js';
 import * as A from './analysis.js';
 import * as S from './series.js';
@@ -24,7 +24,7 @@ const yesterdayIso = () => S.addDays(todayIso(), -1);
 const bmPoints = (id) => state.history[benchIsin(state.settings, id)]?.points;
 
 async function load() {
-  state.txs = (await db.getAll('transactions')).map((t) => ({ ...t, type: KNOWN_TYPES[t.typeRaw] ?? t.type }));
+  state.txs = (await db.getAll('transactions')).map((t) => ({ ...t, type: t.typeRaw === 'Dividend' ? 'dividend' : t.type })); // alte Importe: Dividende getrennt führen
   state.history = Object.fromEntries((await db.getAll('history')).map((h) => [h.id, h]));
   // Früher einzeln gespeicherte Kurse (manuell/CSV) in die Historie übernehmen.
   const oldQuotes = await db.getAll('quotes');
@@ -225,8 +225,8 @@ const views = {
     if (r) {
       if (r.fatal.length) result = msg('err', `<b>Import nicht möglich</b><ul>${r.fatal.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`);
       else {
-        const shown = r.errors.slice(0, 20);
-        result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${shown.map((e) => `<li>${esc(formatError(e))}</li>`).join('')}${r.errors.length > shown.length ? `<li>… und ${r.errors.length - shown.length} weitere</li>` : ''}</ul>`) : '')
+        const sum = summarizeErrors(r.errors);
+        result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${sum.shown.map((e) => `<li>${esc(e)}</li>`).join('')}${sum.more ? `<li>… und ${sum.more} weitere</li>` : ''}</ul>`) : '')
           + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
           + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige Buchung(en) bereit${r.skipped ? `, ${r.skipped} nicht ausgeführte übersprungen` : ''}.`)
           + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren'}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
