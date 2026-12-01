@@ -40,7 +40,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 
 ## Kurse und Auswertungen
 
-- **Eingezahlt** = Einzahlungen (`Deposit`, `Cash Transfer In`) + Sparplan-Beiträge − Auszahlungen. **Investiert** = alle Käufe − alle Verkäufe (inkl. Gebühren). Mehr Ansichten gibt es im Dashboard „Investiert“ nicht (zwei Umschalter). Achtung: Werden Sparplan-Abbuchungen im Export zusätzlich als Einzahlung gebucht, zählt „Eingezahlt“ sie doppelt.
+- **Eingezahlt** = Einzahlungen (`Deposit`, `Cash Transfer In`) + Sparplan-Beiträge − Auszahlungen. **Investiert** = alle Käufe − alle Verkäufe (inkl. Gebühren). Mehr Ansichten gibt es im Dashboard „Investiert“ nicht (zwei Umschalter). Sparplan-Abbuchungen stehen im Scalable-Export nicht zusätzlich als Einzahlung (vom Nutzer bestätigt). `Cash Transfer In/Out` entstehen bei Buchungen zum hinterlegten Tagesgeldkonto und bleiben bewusst als Einzahlung/Auszahlung drin (Entscheidung des Nutzers): Hin- und Herbuchungen heben sich in der Netto-Summe auf, nur einzelne Monatswerte können dadurch schwanken.
 
 - **Kurse (lokal):** Schlusskurse je ISIN liegen als Historie in IndexedDB (`history`, Punkte `[Datum, Kurs]`). Eintrag über „Import“: Einfügen (`ISIN Kurs [Datum]`, Standarddatum = gestern) oder Kurs-CSV (`isin,price` + optional `date`, `currency`; mehrere Tage erlaubt). Nur EUR, kein Datum in der Zukunft. Es gibt keine 1-Tages-Ansicht; angezeigt wird der Schlusskurs vom Vortag.
 - **Rendite = zeitgewichtet (TWR):** Käufe/Verkäufe sind neutrale Zahlungsströme, Ausschüttungen/Dividenden zählen als Ertrag. Persönliche Rendite = XIRR. Volatilität = annualisierte Streuung der Tagesrenditen (mind. 20 Werte). Rückgang = Max. Drawdown.
