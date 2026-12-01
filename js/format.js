@@ -1,8 +1,15 @@
 const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+const eur0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const num = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 6 });
+const num0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const pct = new Intl.NumberFormat('de-DE', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const pctPlain = new Intl.NumberFormat('de-DE', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 export const fmtEur = (x) => eur.format(x);
+export const fmtEur0 = (x) => eur0.format(x);
 export const fmtNum = (x) => num.format(x);
+export const fmtNum0 = (x) => num0.format(x);
 export const fmtPct = (x) => pct.format(x);
+export const fmtPctPlain = (x) => pctPlain.format(x);
+export const fmtDate = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 export const cls = (x) => (x > 0 ? 'pos' : x < 0 ? 'neg' : '');
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -41,10 +41,8 @@ test('Analyse: Bestand, Realisiert, Cashflow, Ausschüttung', () => {
   const bat = pos.find((p) => p.isin === 'GB0002875804');
   assert.equal(bat.warning !== null, true); // Verkauf ohne Kauf im Export
   assert.equal(bat.realized, 0); // ohne bekannten Einstand kein Gewinn behauptet
-  const d = A.distributions(tx);
-  assert.equal(d.byYear[0].amount, 10.96); assert.equal(d.byYear[0].tax, 2.67);
-  const c = A.cashflow(tx, 'month').find((m) => m.period === '2026-11');
-  assert.equal(c.deposit, 1250); assert.equal(c.fees, 4.99); assert.equal(c.taxes, 2.67);
+  assert.equal(bat.distributions, 0);
+  assert.equal(pos.find((p) => p.isin === 'IE0005AJA0P1').distributions, 10.96);
 });
 test('Marktwert mit Kurs', () => {
   const tx = parseExport(sample).rows;

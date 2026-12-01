@@ -4,7 +4,7 @@ export const REQUIRED = ['date', 'status', 'description', 'type', 'isin', 'share
 export const OPTIONAL = ['time', 'reference', 'assetType'];
 export const KNOWN_TYPES = {
   'Buy': 'buy', 'Sell': 'sell', 'Savings plan': 'buy',
-  'Distribution': 'distribution', 'Dividend': 'distribution',
+  'Distribution': 'distribution', 'Dividend': 'dividend',
   'Deposit': 'deposit', 'Withdrawal': 'withdrawal',
   'Fee': 'fee', 'Tax': 'tax', 'Interest': 'interest',
 };

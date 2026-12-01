@@ -6,7 +6,8 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 
 1. **Alles lokal im Browser.** CSV-Import und Auswertung laufen vollständig clientseitig.
 2. **Keine Server-Kommunikation.** Kein `fetch`/XHR/WebSocket/Beacon zu fremden oder eigenen Backends, keine Analytics, keine CDN-Skripte oder Web-Fonts zur Laufzeit. Alle Abhängigkeiten werden mitgeliefert (gebündelt oder im Repo). Nur der Service Worker lädt die eigenen statischen Dateien (Offline-Cache).
-   - **Einzige, vom Nutzer beschlossene Ausnahme: opt-in Kursabruf** (`js/quotes.js`). Nur auf Knopfdruck nach Bestätigungsdialog, nur an den dort festgelegten Host, gesendet werden ausschließlich Kurs-Symbole/ISINs und der eigene API-Schlüssel – nie Mengen, Beträge oder Buchungen. Die CSP in `index.html` (`connect-src`) erlaubt nur diesen Host; jeder weitere Host braucht eine ausdrückliche Entscheidung des Nutzers. Ohne Klick findet nie Netzwerkverkehr statt. Alternative ohne Netz: Kurse manuell eintragen.
+   - **Einzige, vom Nutzer beschlossene Ausnahme: opt-in Abruf der Kurshistorie** (`js/quotes.js`, Anbieter Twelve Data). Nur auf Knopfdruck nach Bestätigungsdialog, nur an den dort festgelegten Host. Gesendet werden ausschließlich Kurs-Symbole, Börsenplatz, Startdatum und der eigene API-Schlüssel – nie Mengen, Beträge oder Buchungen. Die CSP in `index.html` (`connect-src`) erlaubt nur diesen Host; jeder weitere Host braucht eine ausdrückliche Entscheidung des Nutzers. Ohne Klick findet nie Netzwerkverkehr statt. Alternativen ohne Netz: Kurse manuell eintragen oder per Kurs-CSV importieren.
+   - **Tageskontingent:** Der Nutzer hat nur ca. 8 Abrufe pro Tag (einstellbar). Ein Abruf = ein Symbol; Reihen mit gleichem Symbol teilen sich einen Abruf (`planFetch`). Erster Abruf lädt die gesamte Historie, danach nur Neues ab dem letzten Datum. Pro Symbol höchstens einmal täglich aktualisieren; was nicht ins Kontingent passt, folgt am nächsten Tag. Fehlversuche zählen mit.
 3. **Daten nur lokal in IndexedDB.** Keine Speicherung in localStorage/Cookies für Depotdaten, kein Export an Dritte. Der Nutzer kann alle Daten in der App löschen.
 4. **Mobile-first.** Entwurf für ca. 360 px Breite, Touch-Ziele ≥ 44 px, danach erst größere Viewports. Installierbar (Manifest, Icons) und offlinefähig (Service Worker).
 5. **Import prüft die Spalten** und meldet Fehler verständlich auf Deutsch (siehe unten). Nie stillschweigend Zeilen verwerfen oder Werte raten.
@@ -33,10 +34,21 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Entwicklung
 
 - Kein Build-Schritt: statische Dateien, ES-Module, kein Framework. Lokal starten z. B. mit `python3 -m http.server` im Repo-Root (Service Worker/IndexedDB brauchen `http://localhost` oder HTTPS, nicht `file://`).
-- Tests: `node --test tests/depot.test.mjs`.
+- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs`.
 - Veröffentlichung: `.github/workflows/pages.yml` stellt nur die statischen App-Dateien auf GitHub Pages (Push auf `main`). Neue App-Dateien/-Ordner dort im `cp`-Schritt ergänzen. Der Host liefert nur Code aus, nie Depotdaten.
 - Neue Dateien in `sw.js` (`FILES`) eintragen und `CACHE` hochzählen, sonst bleibt die alte Version im Offline-Cache.
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.
+
+## Auswertungen (Definitionen)
+
+- **Rendite = zeitgewichtet (TWR):** Käufe/Verkäufe sind neutrale Zahlungsströme, Ausschüttungen/Dividenden zählen als Ertrag. Persönliche Rendite = XIRR. Volatilität = annualisierte Streuung der Tagesrenditen (mind. 20 Werte). Rückgang = Max. Drawdown.
+- **Benchmarks** (FTSE All-World, S&P 500, DAX) sind EUR-notierte, thesaurierende Xetra-ETFs, damit Währung und Wiederanlage vergleichbar sind. Kurse in anderer Währung als EUR werden beim Abruf abgelehnt.
+- Fehlen Kurse, werden Handelskurse aus den Buchungen als grobe Näherung genutzt; Tages-/Wochenwerte brauchen die Kurshistorie.
+- Dividende (`Dividend`) und Ausschüttung (`Distribution`) werden getrennt geführt.
+
+## Roadmap (vom Nutzer gewünscht, noch nicht umgesetzt)
+
+- **Geplante automatische Aktualisierung** der Kurshistorie (einmal täglich innerhalb des Kontingents). Ohne eigenen Server kann eine PWA nicht verlässlich im Hintergrund laufen (Periodic Background Sync nur Chrome/Android, nicht garantiert). Vorschlag: optionales Auto-Update beim ersten App-Start des Tages. Vorher mit dem Nutzer klären, ob das gewünscht ist.
 
 ## Arbeitsweise
 

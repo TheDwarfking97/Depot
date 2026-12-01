@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as S from '../js/series.js';
+import * as H from '../js/history.js';
+import * as R from '../js/reports.js';
+import { parseExport } from '../js/importer.js';
+
+const tx = (o) => ({ key: Math.random() + '', time: '12:00:00', typeRaw: '', description: 'X', isin: 'AAA', shares: null, price: null, amount: 0, fee: 0, tax: 0, ...o });
+const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} !≈ ${b}`);
+
+test('Datumshelfer und Suche', () => {
+  assert.equal(S.addMonths('2026-03-31', -1), '2026-02-28');
+  assert.equal(S.addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(S.lastOnOrBefore(['2026-01-01', '2026-01-05'], '2026-01-04'), 0);
+  assert.equal(S.lastOnOrBefore(['2026-01-05'], '2026-01-04'), -1);
+});
+
+// Handgerechnet: 10 Stück @10 → 11 (+10 %) → 10 nachkaufen @11 → 12,1 (+10 %) ⇒ Index 121
+const hist = { AAA: { points: [['2026-01-01', 10], ['2026-01-02', 11], ['2026-01-03', 11], ['2026-01-04', 12.1]] } };
+const txs = [
+  tx({ date: '2026-01-01', type: 'buy', shares: 10, price: 10, amount: -100 }),
+  tx({ date: '2026-01-03', type: 'buy', shares: 10, price: 11, amount: -110 }),
+];
+test('TWR neutralisiert Käufe', () => {
+  const s = S.buildSeries(txs, hist);
+  assert.deepEqual(s.dates, ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']);
+  near(s.total.index.at(-1), 121, 1e-6);
+  const st = S.periodStats(s.total, 0, 3);
+  near(st.pct, 0.21, 1e-9); near(st.gain, 242 - 100 - 110, 1e-9);
+});
+test('Ausschüttung zählt als Ertrag', () => {
+  const s = S.buildSeries([...txs.slice(0, 1), tx({ date: '2026-01-02', type: 'dividend', amount: 5 })], hist);
+  near(S.periodStats(s.total, 0, 1).pct, (110 + 5) / 100 - 1, 1e-9);
+});
+test('Zeiträume', () => {
+  const dates = ['2025-12-30', '2026-01-02', '2026-06-01', '2026-12-01'];
+  assert.equal(S.periodRange(dates, '1T').start, 2);
+  assert.equal(S.periodRange(dates, 'YTD').from, '2025-12-30');
+  assert.equal(S.periodRange(dates, 'MAX').start, 0);
+  assert.equal(S.periodRange(dates, '5J').short, true);
+});
+test('XIRR: 1000 → 1100 nach einem Jahr = 10 %', () => {
+  near(S.xirr([{ date: '2025-01-01', amount: -1000 }, { date: '2026-01-01', amount: 1100 }]), 0.1, 1e-6);
+  assert.equal(S.xirr([{ date: '2025-01-01', amount: -1 }]), null);
+});
+test('Volatilität und Drawdown', () => {
+  const dates = Array.from({ length: 30 }, (_, i) => S.addDays('2026-01-01', i));
+  near(S.volatility(dates, dates.map((_, i) => (i ? 0.01 : null)), 0, 29), 0, 1e-9);
+  assert.equal(S.volatility(dates.slice(0, 5), [null, 0, 0, 0, 0], 0, 4), null);
+  near(S.maxDrawdown([100, 120, 90, 110]), -0.25);
+});
+test('Benchmark-Statistik', () => {
+  const pts = [['2026-01-01', 100], ['2026-01-02', 110]];
+  near(S.pointsStats(pts, '2026-01-01', '2026-01-02').pct, 0.1);
+  assert.equal(S.pointsStats(pts, '2026-01-01', '2026-01-02').since, null);
+  assert.equal(S.pointsStats(pts, '2025-12-01', '2026-01-02').since, '2026-01-01');
+});
+test('Neuester Kurs: manuell vs. Historie', () => {
+  const l = S.latestQuotes({ AAA: { points: [['2026-01-04', 12.1]] } }, { AAA: { price: 99, ts: S.toMs('2026-01-10'), source: 'manuell' } });
+  assert.equal(l.AAA.price, 99);
+});
+
+test('Zeitreihen-Antwort: Parsing und Währungsprüfung', () => {
+  const ok = H.parseTimeSeries({ meta: { currency: 'EUR' }, values: [{ datetime: '2026-01-02', close: '11.5' }, { datetime: '2026-01-01', close: '10' }, { datetime: 'x', close: '1' }] });
+  assert.deepEqual(ok.points, [['2026-01-01', 10], ['2026-01-02', 11.5]]);
+  assert.throws(() => H.parseTimeSeries({ meta: { currency: 'USD' }, values: [{ datetime: '2026-01-01', close: '1' }] }), /USD.*EUR/);
+  assert.throws(() => H.parseTimeSeries({ status: 'error', message: 'Limit erreicht' }), /Limit/);
+  assert.deepEqual(H.mergePoints([['2026-01-01', 1], ['2026-01-02', 2]], [['2026-01-02', 3], ['2026-01-03', 4]]), [['2026-01-01', 1], ['2026-01-02', 3], ['2026-01-03', 4]]);
+});
+test('URL und Symbol', () => {
+  assert.deepEqual(H.parseSymbol('VWCE:XETR'), { symbol: 'VWCE', mic: 'XETR' });
+  const u = new URL(H.buildUrl('https://h.example', 'VWCE:XETR', 'K', '2026-01-01'));
+  assert.equal(u.searchParams.get('symbol'), 'VWCE'); assert.equal(u.searchParams.get('mic_code'), 'XETR');
+  assert.equal(u.searchParams.get('start_date'), '2026-01-01');
+});
+test('Abruf-Planung respektiert das Tageskontingent', () => {
+  const series = [{ id: 'a', symbol: 'A', fetchedDay: null }, { id: 'b', symbol: 'B', fetchedDay: '2026-12-01' }, { id: 'c', symbol: '', fetchedDay: null }, { id: 'd', symbol: 'D', fetchedDay: null }, { id: 'e', symbol: 'E', fetchedDay: null }];
+  const p = H.planFetch({ series, used: 6, limit: 8, today: '2026-12-01' });
+  assert.deepEqual(p.toFetch.map((s) => s.id), ['a', 'd']);
+  // gleiches Symbol zählt nur einmal, auch über Groß-/Kleinschreibung
+  const dup = H.planFetch({ series: [{ id: 'x', symbol: 'VWCE:XETR', fetchedDay: null }, { id: 'bm:ftse', symbol: 'vwce:xetr', fetchedDay: null, lastDate: '2026-01-01' }], used: 0, limit: 8, today: '2026-12-01' });
+  assert.equal(dup.toFetch.length, 1); assert.deepEqual(dup.toFetch[0].ids, ['x', 'bm:ftse']); assert.equal(dup.toFetch[0].lastDate, null);
+  assert.deepEqual(p.deferred.map((s) => s.id), ['e']);
+  assert.deepEqual(p.missing.map((s) => s.id), ['c']);
+  assert.equal(H.planFetch({ series, used: 8, limit: 8, today: '2026-12-01' }).toFetch.length, 0);
+});
+
+const ytx = [
+  tx({ date: '2025-03-10', type: 'dividend', amount: 10 }), tx({ date: '2025-11-30', type: 'distribution', amount: 7 }),
+  tx({ date: '2026-03-05', type: 'dividend', amount: 12 }), tx({ date: '2026-02-01', type: 'fee', amount: -5 }),
+  tx({ date: '2026-04-01', type: 'buy', typeRaw: 'Savings plan', amount: -100, fee: 1 }),
+  tx({ date: '2026-04-15', type: 'buy', typeRaw: 'Buy', amount: -200 }),
+  tx({ date: '2025-12-01', type: 'deposit', amount: 500 }),
+];
+test('Erträge: YTD, Vorjahr, Monatsvergleich', () => {
+  const y = R.ytdSummary(ytx, 'income', '2026-06-15');
+  assert.equal(y.ytd, 12); assert.equal(y.ytdPrev, 10); assert.equal(y.prevYear, 17);
+  assert.equal(R.ytdSummary(ytx, 'fee', '2026-06-15').ytd, 6); // 5 Fee-Buchung + 1 Order-Gebühr
+  const m = R.monthlyComparison(ytx, 'income', '2026-06-15');
+  assert.equal(m.cur[2], 12); assert.equal(m.prev[2], 10); assert.equal(m.cur[6], null); assert.equal(m.prev[10], 7);
+  assert.equal(R.sameDayLastYear('2024-02-29'), '2023-02-28');
+});
+test('Investiert: Matrix Jahre × Monate', () => {
+  const m = R.investMatrix(ytx, 'invested', '2026-06-15');
+  assert.deepEqual(m.rows.map((r) => r.year), [2026, 2025]);
+  assert.equal(m.rows[0].cells[3], 301); assert.equal(m.rows[0].cells[6], null); assert.equal(m.rows[0].levels[3], 4);
+  assert.equal(R.investMatrix(ytx, 'savings', '2026-06-15').rows[0].cells[3], 101);
+  assert.equal(R.investMatrix(ytx, 'deposit', '2026-06-15').rows[1].cells[11], 500);
+  const k = R.investKpis(ytx, '2026-06-15');
+  assert.equal(k.deposits, 500); assert.equal(k.bought, 301); assert.equal(k.savingsTotal, 101);
+});
+test('Beispieldatei durchläuft die Pipeline ohne Kurse', () => {
+  const rows = parseExport(readFileSync(new URL('../beispieldaten/beispiel_export.csv', import.meta.url), 'utf8')).rows;
+  const s = S.buildSeries(rows, {}, {});
+  assert.ok(s.dates.length >= 1);
+});

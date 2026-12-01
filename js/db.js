@@ -1,14 +1,15 @@
 // IndexedDB: einziger Speicherort für Depotdaten. Nichts verlässt den Browser.
-const NAME = 'depot', VERSION = 1;
+import { DEFAULT_BENCHMARKS } from './history.js';
+const NAME = 'depot', VERSION = 2;
 let dbp;
 function open() {
   return (dbp ??= new Promise((resolve, reject) => {
     const r = indexedDB.open(NAME, VERSION);
     r.onupgradeneeded = () => {
-      const db = r.result;
-      db.createObjectStore('transactions', { keyPath: 'key' });
-      db.createObjectStore('quotes', { keyPath: 'isin' });
-      db.createObjectStore('settings', { keyPath: 'id' });
+      const db = r.result; // Migration: vorhandene Daten bleiben, neue Speicher kommen hinzu
+      for (const [n, k] of [['transactions', 'key'], ['quotes', 'isin'], ['settings', 'id'], ['history', 'id']]) {
+        if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: k });
+      }
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -31,6 +32,10 @@ export async function addTransactions(rows) {
   });
   return { added: fresh.length, duplicates: rows.length - fresh.length };
 }
-export async function getSettings() { return (await wrap((await store('settings')).get('main'))) ?? { id: 'main', apiKey: '', symbols: {} }; }
+export async function getSettings() {
+  const d = { id: 'main', apiKey: '', symbols: {}, benchmarks: { ...DEFAULT_BENCHMARKS }, dailyLimit: 8, quota: { day: null, used: 0 } };
+  const s = (await wrap((await store('settings')).get('main'))) ?? {};
+  return { ...d, ...s, benchmarks: { ...d.benchmarks, ...s.benchmarks } };
+}
 export const saveSettings = (s) => put('settings', { ...s, id: 'main' });
-export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings']) await clearStore(n); }
+export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history']) await clearStore(n); }

@@ -1,0 +1,80 @@
+// Auswertungen für Erträge und Investitionen. Reine Funktionen.
+import { addDays, addMonths } from './series.js';
+
+export const CATEGORIES = {
+  income: { label: 'Erträge', f: (t) => (t.type === 'dividend' || t.type === 'distribution' ? t.amount : 0) },
+  dividend: { label: 'Dividenden', f: (t) => (t.type === 'dividend' ? t.amount : 0) },
+  distribution: { label: 'Ausschüttungen', f: (t) => (t.type === 'distribution' ? t.amount : 0) },
+  interest: { label: 'Zinsen', f: (t) => (t.type === 'interest' ? t.amount : 0) },
+  fee: { label: 'Gebühren', f: (t) => (t.type === 'fee' ? Math.abs(t.amount) : 0) + Math.abs(t.fee || 0) },
+  tax: { label: 'Steuern', f: (t) => (t.type === 'tax' ? Math.abs(t.amount) : 0) + Math.abs(t.tax || 0) },
+};
+
+export function sumRange(txs, cat, from, to) {
+  const f = CATEGORIES[cat].f;
+  let s = 0;
+  for (const t of txs) if (t.date >= from && t.date <= to) s += f(t);
+  return s;
+}
+
+export function sameDayLastYear(d) {
+  const [y, m, dd] = d.split('-');
+  return `${Number(y) - 1}-${m}-${m === '02' && dd === '29' ? '28' : dd}`;
+}
+
+// Laufendes Jahr bis heute, gleicher Zeitraum im Vorjahr und gesamtes Vorjahr.
+export function ytdSummary(txs, cat, today) {
+  const y = Number(today.slice(0, 4));
+  const ytd = sumRange(txs, cat, `${y}-01-01`, today);
+  const ytdPrev = sumRange(txs, cat, `${y - 1}-01-01`, sameDayLastYear(today));
+  return { ytd, ytdPrev, prevYear: sumRange(txs, cat, `${y - 1}-01-01`, `${y - 1}-12-31`), deltaPct: ytdPrev > 0 ? ytd / ytdPrev - 1 : null };
+}
+
+// 12 Monate: laufendes Jahr (null für künftige Monate) gegen Vorjahr.
+export function monthlyComparison(txs, cat, today) {
+  const f = CATEGORIES[cat].f, y = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
+  const cur = Array(12).fill(0), prev = Array(12).fill(0);
+  for (const t of txs) {
+    const ty = Number(t.date.slice(0, 4)), m = Number(t.date.slice(5, 7)) - 1;
+    if (ty === y) cur[m] += f(t); else if (ty === y - 1) prev[m] += f(t);
+  }
+  return { year: y, cur: cur.map((v, i) => (i < curM ? v : null)), prev };
+}
+
+export const MATRIX_METRICS = {
+  deposit: { label: 'Einzahlungen', f: (t) => (t.type === 'deposit' ? t.amount : 0) },
+  invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : 0) },
+  savings: { label: 'Sparplan', f: (t) => (t.type === 'buy' && t.typeRaw === 'Savings plan' ? -t.amount + t.fee : 0) },
+};
+
+// Zeilen = Jahre (neuestes oben), Spalten = Monate. Level 0..4 für die Farbabstufung.
+export function investMatrix(txs, metric, today) {
+  const f = MATRIX_METRICS[metric].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
+  const y0 = txs.length ? Math.min(...txs.map((t) => Number(t.date.slice(0, 4)))) : y1;
+  const sums = {};
+  for (let y = y0; y <= y1; y++) sums[y] = Array(12).fill(0);
+  for (const t of txs) { const y = Number(t.date.slice(0, 4)); if (sums[y]) sums[y][Number(t.date.slice(5, 7)) - 1] += f(t); }
+  let max = 0;
+  const rows = [];
+  for (let y = y1; y >= y0; y--) {
+    const cells = sums[y].map((v, m) => (y === y1 && m >= curM ? null : v));
+    for (const v of cells) if (v !== null) max = Math.max(max, v);
+    rows.push({ year: y, cells, total: cells.reduce((s, v) => s + (v ?? 0), 0) });
+  }
+  for (const r of rows) r.levels = r.cells.map((v) => (v === null || v <= 0 || max <= 0 ? 0 : Math.min(4, Math.ceil((v / max) * 4))));
+  return { rows, max };
+}
+
+export function investKpis(txs, today) {
+  const sum = (f, from = '0000-00-00', to = today) => txs.reduce((s, t) => (t.date >= from && t.date <= to ? s + f(t) : s), 0);
+  const deposits = sum((t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : 0));
+  const bought = sum(MATRIX_METRICS.invested.f);
+  const sold = sum((t) => (t.type === 'sell' ? t.amount - t.fee : 0));
+  const y = today.slice(0, 4);
+  return {
+    deposits, bought, netInvested: bought - sold,
+    savingsTotal: sum(MATRIX_METRICS.savings.f),
+    ytdInvested: sum(MATRIX_METRICS.invested.f, `${y}-01-01`),
+    avgMonthly12: sum(MATRIX_METRICS.invested.f, addDays(addMonths(today, -12), 1)) / 12,
+  };
+}
