@@ -1,0 +1,7 @@
+date,time,status,reference,description,assetType,type,isin,shares,price,amount,fee,tax,currency
+2026-11-20,21:14:32,Executed,,NVIDIA,Security,Buy,US67066G1040,14,"115,94","-1.623,16","0,00","0,00",EUR
+2026-11-20,21:13:35,Executed,,British American Tobacco,Security,Sell,GB0002875804,33,"51,98","1.715,34","0,00","0,00",EUR
+2026-11-20,1:00:00,Executed,,L&G Global Quality Dividends (Dist),Cash,Distribution,IE0005AJA0P1,,,"10,96","0,00","2,67",EUR
+2026-11-20,1:00:00,Executed,D,,Cash,Deposit,,,,"1.250,00","0,00",,EUR
+2026-11-14,1:00:00,Executed,,Entgelt PRIME+ Broker,Cash,Fee,,,,"-4,99","0,00",,EUR
+2026-11-04,12:01:46,Executed,,Vanguard FTSE All-World (Acc),Security,Savings plan,IE00BK5BQT80,"5,921,364","168,88","-99,999,995,232","0,00","0,00",EUR
