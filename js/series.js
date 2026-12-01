@@ -19,15 +19,14 @@ export function lastOnOrBefore(arr, d, key = (x) => x) {
   return ans;
 }
 
-export const PERIODS = [['1T', '1T'], ['1W', '1W'], ['1M', '1M'], ['YTD', 'YTD'], ['1J', '1J'], ['5J', '5J'], ['MAX', 'Max']];
+export const PERIODS = [['1W', '1W'], ['1M', '1M'], ['YTD', 'YTD'], ['1J', '1J'], ['5J', '5J'], ['MAX', 'Max']];
 
 export function periodRange(dates, period) {
   const end = dates.length - 1;
   if (end < 0) return null;
   const last = dates[end];
   let start = 0, cutoff = null;
-  if (period === '1T') start = Math.max(end - 1, 0);
-  else if (period !== 'MAX') {
+  if (period !== 'MAX') {
     cutoff = period === '1W' ? addDays(last, -7) : period === '1M' ? addMonths(last, -1)
       : period === '1J' ? addMonths(last, -12) : period === '5J' ? addMonths(last, -60)
       : `${Number(last.slice(0, 4)) - 1}-12-31`;

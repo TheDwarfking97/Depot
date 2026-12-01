@@ -1,5 +1,5 @@
 // IndexedDB: einziger Speicherort für Depotdaten. Nichts verlässt den Browser.
-import { DEFAULT_BENCHMARKS } from './history.js';
+import { DEFAULT_BENCHMARKS, ISIN_RE } from './history.js';
 const NAME = 'depot', VERSION = 2;
 let dbp;
 function open() {
@@ -33,9 +33,13 @@ export async function addTransactions(rows) {
   return { added: fresh.length, duplicates: rows.length - fresh.length };
 }
 export async function getSettings() {
-  const d = { id: 'main', apiKey: '', symbols: {}, benchmarks: { ...DEFAULT_BENCHMARKS }, dailyLimit: 8, quota: { day: null, used: 0 } };
+  const d = { id: 'main', benchmarks: { ...DEFAULT_BENCHMARKS } };
   const s = (await wrap((await store('settings')).get('main'))) ?? {};
-  return { ...d, ...s, benchmarks: { ...d.benchmarks, ...s.benchmarks } };
+  const benchmarks = { ...d.benchmarks };
+  for (const [k, v] of Object.entries(s.benchmarks ?? {})) if (ISIN_RE.test(v) && k in benchmarks) benchmarks[k] = v;
+  // Altlasten früherer Versionen (API-Schlüssel, Symbole) entfernen – der API-Abruf existiert nicht mehr.
+  if ('apiKey' in s || 'symbols' in s || 'quota' in s) await put('settings', { id: 'main', benchmarks });
+  return { id: 'main', benchmarks };
 }
 export const saveSettings = (s) => put('settings', { ...s, id: 'main' });
 export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history']) await clearStore(n); }

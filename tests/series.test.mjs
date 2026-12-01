@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as S from '../js/series.js';
 import * as H from '../js/history.js';
+import { parsePriceCsv, parsePastedPrices } from '../js/pricecsv.js';
 import * as R from '../js/reports.js';
 import { parseExport } from '../js/importer.js';
 
@@ -35,7 +36,8 @@ test('Ausschüttung zählt als Ertrag', () => {
 });
 test('Zeiträume', () => {
   const dates = ['2025-12-30', '2026-01-02', '2026-06-01', '2026-12-01'];
-  assert.equal(S.periodRange(dates, '1T').start, 2);
+  assert.equal(S.periodRange(dates, '1W').start, 2);
+  assert.ok(!S.PERIODS.some(([id]) => id === '1T'));
   assert.equal(S.periodRange(dates, 'YTD').from, '2025-12-30');
   assert.equal(S.periodRange(dates, 'MAX').start, 0);
   assert.equal(S.periodRange(dates, '5J').short, true);
@@ -61,29 +63,28 @@ test('Neuester Kurs: manuell vs. Historie', () => {
   assert.equal(l.AAA.price, 99);
 });
 
-test('Zeitreihen-Antwort: Parsing und Währungsprüfung', () => {
-  const ok = H.parseTimeSeries({ meta: { currency: 'EUR' }, values: [{ datetime: '2026-01-02', close: '11.5' }, { datetime: '2026-01-01', close: '10' }, { datetime: 'x', close: '1' }] });
-  assert.deepEqual(ok.points, [['2026-01-01', 10], ['2026-01-02', 11.5]]);
-  assert.throws(() => H.parseTimeSeries({ meta: { currency: 'USD' }, values: [{ datetime: '2026-01-01', close: '1' }] }), /USD.*EUR/);
-  assert.throws(() => H.parseTimeSeries({ status: 'error', message: 'Limit erreicht' }), /Limit/);
+test('Kurse zusammenführen', () => {
   assert.deepEqual(H.mergePoints([['2026-01-01', 1], ['2026-01-02', 2]], [['2026-01-02', 3], ['2026-01-03', 4]]), [['2026-01-01', 1], ['2026-01-02', 3], ['2026-01-03', 4]]);
+  assert.equal(H.benchIsin({ benchmarks: { dax: 'DE0005933931' } }, 'ftse'), 'IE00BK5BQT80');
 });
-test('URL und Symbol', () => {
-  assert.deepEqual(H.parseSymbol('VWCE:XETR'), { symbol: 'VWCE', mic: 'XETR' });
-  const u = new URL(H.buildUrl('https://h.example', 'VWCE:XETR', 'K', '2026-01-01'));
-  assert.equal(u.searchParams.get('symbol'), 'VWCE'); assert.equal(u.searchParams.get('mic_code'), 'XETR');
-  assert.equal(u.searchParams.get('start_date'), '2026-01-01');
+const opts = { defaultDate: '2026-11-27', today: '2026-12-01', knownIsins: ['US67066G1040'] };
+test('Kurs-CSV: mehrere Tage, Fehler, fehlende Spalten', () => {
+  const ok = parsePriceCsv(readFileSync(new URL('../beispieldaten/beispiel_kurse.csv', import.meta.url), 'utf8'), opts);
+  assert.equal(ok.rows.length, 4); assert.deepEqual(ok.rows[2], { isin: 'US67066G1040', date: '2026-11-26', price: 119.8 });
+  assert.match(ok.warnings[0], /IE00BK5BQT80/);
+  const bad = parsePriceCsv('isin,price,date\nXX,5,2026-01-01\nUS67066G1040,"1,2,3",2026-01-01\nUS67066G1040,0,2026-01-01\nUS67066G1040,5,2027-01-01\nUS67066G1040,5,2026-02-30\n', opts);
+  assert.equal(bad.errors.length, 5); assert.equal(bad.rows.length, 0);
+  assert.match(parsePriceCsv('isin,kurs\nUS67066G1040,5').fatal[0], /fehlen die Spalten: price/);
+  const dup = parsePriceCsv('isin,price,date\nUS67066G1040,5,2026-11-01\nUS67066G1040,6,2026-11-01', opts);
+  assert.equal(dup.rows.length, 1); assert.equal(dup.rows[0].price, 6); assert.match(dup.warnings[0], /mehrfach/);
 });
-test('Abruf-Planung respektiert das Tageskontingent', () => {
-  const series = [{ id: 'a', symbol: 'A', fetchedDay: null }, { id: 'b', symbol: 'B', fetchedDay: '2026-12-01' }, { id: 'c', symbol: '', fetchedDay: null }, { id: 'd', symbol: 'D', fetchedDay: null }, { id: 'e', symbol: 'E', fetchedDay: null }];
-  const p = H.planFetch({ series, used: 6, limit: 8, today: '2026-12-01' });
-  assert.deepEqual(p.toFetch.map((s) => s.id), ['a', 'd']);
-  // gleiches Symbol zählt nur einmal, auch über Groß-/Kleinschreibung
-  const dup = H.planFetch({ series: [{ id: 'x', symbol: 'VWCE:XETR', fetchedDay: null }, { id: 'bm:ftse', symbol: 'vwce:xetr', fetchedDay: null, lastDate: '2026-01-01' }], used: 0, limit: 8, today: '2026-12-01' });
-  assert.equal(dup.toFetch.length, 1); assert.deepEqual(dup.toFetch[0].ids, ['x', 'bm:ftse']); assert.equal(dup.toFetch[0].lastDate, null);
-  assert.deepEqual(p.deferred.map((s) => s.id), ['e']);
-  assert.deepEqual(p.missing.map((s) => s.id), ['c']);
-  assert.equal(H.planFetch({ series, used: 8, limit: 8, today: '2026-12-01' }).toFetch.length, 0);
+test('Eingefügte Kurse: Standarddatum, deutsches Datum, Fehler', () => {
+  const r = parsePastedPrices('IE00BK5BQT80 171,20\nUS67066G1040;120,50;26.11.2026\nus67066g1040 = 119,00 2026-11-25', opts);
+  assert.equal(r.errors.length, 0);
+  assert.deepEqual(r.rows.map((x) => [x.isin, x.date, x.price]), [['IE00BK5BQT80', '2026-11-27', 171.2], ['US67066G1040', '2026-11-25', 119], ['US67066G1040', '2026-11-26', 120.5]]);
+  const bad = parsePastedPrices('nur-ein-wort\nIE00BK5BQT80 abc', opts);
+  assert.equal(bad.errors.length, 2); assert.match(bad.errors[0].msg, /zu wenige Angaben/); assert.equal(bad.errors[1].line, 2);
+  assert.match(parsePastedPrices('  \n', opts).fatal[0], /nichts eingefügt/);
 });
 
 const ytx = [
