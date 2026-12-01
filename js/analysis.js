@@ -5,7 +5,7 @@ const round = (x, d = 8) => Math.round(x * 10 ** d) / 10 ** d;
 export function positions(txs, quotes = {}) {
   const map = new Map();
   for (const t of sortTx(txs)) {
-    if (!t.isin || (t.type !== 'buy' && t.type !== 'sell' && t.type !== 'distribution')) continue;
+    if (!t.isin || (t.type !== 'buy' && t.type !== 'sell' && t.type !== 'distribution' && t.type !== 'dividend')) continue;
     const p = map.get(t.isin) ?? { isin: t.isin, name: t.description, shares: 0, cost: 0, bought: 0, boughtShares: 0, realized: 0, distributions: 0, warning: null };
     if (t.description) p.name = t.description;
     if (t.type === 'buy') {
@@ -49,52 +49,4 @@ export function totals(pos) {
   const complete = open.length > 0 && open.every((p) => p.value !== null);
   const value = complete ? open.reduce((s, p) => s + p.value, 0) : null;
   return { cost, value, unrealized: value !== null ? value - cost : null, realized: pos.reduce((s, p) => s + p.realized, 0), distributions: pos.reduce((s, p) => s + p.distributions, 0), missingQuotes: open.filter((p) => p.value === null).length };
-}
-
-const emptyBucket = () => ({ deposit: 0, withdrawal: 0, buy: 0, sell: 0, distribution: 0, interest: 0, fees: 0, taxes: 0 });
-export function cashflow(txs, by = 'month') {
-  const out = new Map();
-  for (const t of txs) {
-    const k = by === 'year' ? t.date.slice(0, 4) : t.date.slice(0, 7);
-    const b = out.get(k) ?? emptyBucket();
-    if (t.type === 'deposit') b.deposit += t.amount;
-    else if (t.type === 'withdrawal') b.withdrawal += Math.abs(t.amount);
-    else if (t.type === 'buy') b.buy += Math.abs(t.amount);
-    else if (t.type === 'sell') b.sell += t.amount;
-    else if (t.type === 'distribution') b.distribution += t.amount;
-    else if (t.type === 'interest') b.interest += t.amount;
-    else if (t.type === 'fee') b.fees += Math.abs(t.amount);
-    else if (t.type === 'tax') b.taxes += Math.abs(t.amount);
-    b.fees += Math.abs(t.fee || 0); b.taxes += Math.abs(t.tax || 0);
-    out.set(k, b);
-  }
-  return [...out.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([period, b]) => ({ period, ...b, net: b.deposit - b.withdrawal }));
-}
-
-export function distributions(txs) {
-  const rows = txs.filter((t) => t.type === 'distribution');
-  const byIsin = new Map(), byYear = new Map();
-  for (const t of rows) {
-    const a = byIsin.get(t.isin) ?? { isin: t.isin, name: t.description, amount: 0, tax: 0, count: 0 };
-    a.amount += t.amount; a.tax += t.tax; a.count++; a.name = t.description || a.name; byIsin.set(t.isin, a);
-    const y = t.date.slice(0, 4); const b = byYear.get(y) ?? { year: y, amount: 0, tax: 0 };
-    b.amount += t.amount; b.tax += t.tax; byYear.set(y, b);
-  }
-  return {
-    byIsin: [...byIsin.values()].sort((a, b) => b.amount - a.amount),
-    byYear: [...byYear.values()].sort((a, b) => b.year.localeCompare(a.year)),
-    list: rows.sort((a, b) => b.date.localeCompare(a.date)),
-  };
-}
-
-export function costs(txs) {
-  const byYear = new Map();
-  for (const t of txs) {
-    const y = t.date.slice(0, 4); const b = byYear.get(y) ?? { year: y, fees: 0, taxes: 0 };
-    b.fees += Math.abs(t.fee || 0) + (t.type === 'fee' ? Math.abs(t.amount) : 0);
-    b.taxes += Math.abs(t.tax || 0) + (t.type === 'tax' ? Math.abs(t.amount) : 0);
-    byYear.set(y, b);
-  }
-  const years = [...byYear.values()].sort((a, b) => b.year.localeCompare(a.year));
-  return { years, fees: years.reduce((s, y) => s + y.fees, 0), taxes: years.reduce((s, y) => s + y.taxes, 0) };
 }
