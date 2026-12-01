@@ -34,6 +34,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 
 - Kein Build-Schritt: statische Dateien, ES-Module, kein Framework. Lokal starten z. B. mit `python3 -m http.server` im Repo-Root (Service Worker/IndexedDB brauchen `http://localhost` oder HTTPS, nicht `file://`).
 - Tests: `node --test tests/depot.test.mjs`.
+- Veröffentlichung: `.github/workflows/pages.yml` stellt nur die statischen App-Dateien auf GitHub Pages (Push auf `main`). Neue App-Dateien/-Ordner dort im `cp`-Schritt ergänzen. Der Host liefert nur Code aus, nie Depotdaten.
 - Neue Dateien in `sw.js` (`FILES`) eintragen und `CACHE` hochzählen, sonst bleibt die alte Version im Offline-Cache.
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.
 
