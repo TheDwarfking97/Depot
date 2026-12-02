@@ -1,0 +1,35 @@
+// Gewichtung nach Position und Assetklasse. Reine Funktionen.
+export const BASE_CLASSES = ['Aktie', 'ETF', 'Derivat'];
+export const MAX_CLASS_SLOTS = 6; // so viele Klassen bekommen eine eigene Farbe, der Rest wird grau
+
+// Grobe automatische Einordnung aus dem Namen. Der Nutzer kann jede Position umstellen.
+export function guessClass(name = '') {
+  const n = String(name);
+  if (/optionsschein|warrant|zertifikat|turbo|knock/i.test(n)) return 'Derivat';
+  if (/\b(UCITS|ETF|ETC|ETN)\b|\((Acc|Dist)\)|\b(MSCI|FTSE)\b|iShares|Xtrackers|Invesco|Vanguard|Amundi|SPDR|Lyxor|WisdomTree|VanEck|\bL&G\b/i.test(n)) return 'ETF';
+  return 'Aktie';
+}
+
+export const classNames = (custom = []) => [...BASE_CLASSES, ...custom.filter((c) => !BASE_CLASSES.includes(c))];
+export const classOf = (p, map = {}) => map[p.isin] || guessClass(p.name);
+
+// positions: Ergebnis von A.positions (mit value, falls Kurs vorhanden). Basis: Marktwert, wenn ALLE offenen Positionen
+// einen Kurs haben, sonst Einstandswert (nie gemischt).
+export function weights(positions, map = {}, custom = []) {
+  const open = positions.filter((p) => p.shares > 0);
+  const useValue = open.length > 0 && open.every((p) => p.value !== null);
+  const amountOf = (p) => (useValue ? p.value : p.cost);
+  const total = open.reduce((s, p) => s + amountOf(p), 0);
+  const names = classNames(custom);
+  const slotOf = (c) => { const i = names.indexOf(c); return i >= 0 && i < MAX_CLASS_SLOTS ? i : MAX_CLASS_SLOTS; };
+  const items = open.map((p) => ({ isin: p.isin, name: p.name || p.isin, amount: amountOf(p), share: total ? amountOf(p) / total : 0, cls: classOf(p, map), auto: !map[p.isin] }))
+    .sort((a, b) => b.amount - a.amount);
+  const by = new Map();
+  for (const it of items) {
+    const c = by.get(it.cls) ?? { name: it.cls, amount: 0, share: 0, count: 0, slot: slotOf(it.cls) };
+    c.amount += it.amount; c.share += it.share; c.count++; by.set(it.cls, c);
+  }
+  const classes = [...by.values()].sort((a, b) => b.amount - a.amount);
+  for (const it of items) it.slot = slotOf(it.cls);
+  return { basis: useValue ? 'Marktwert' : 'Einstandswert', total, items, classes, missing: open.filter((p) => p.value === null).length };
+}

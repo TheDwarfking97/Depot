@@ -52,6 +52,12 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Fehlen Kurse, werden Handelskurse aus den Buchungen als grobe Näherung genutzt; Wochen-/Monatswerte und Kennzahlen brauchen die Kurshistorie.
 - Dividende (`Dividend`) und Ausschüttung (`Distribution`) werden getrennt geführt.
 
+## Darstellung (UI)
+
+- Sechs Tabs: Kennzahlen, Portfolio, Gewichtung, Erträge, Investiert, Import. Modernes, ruhiges Design mit Farb-Token in `styles.css`; Dark Mode folgt dem System oder dem Schalter „Darstellung“ im Import (Einstellung `theme`). Nur die Wahl hell/dunkel wird zusätzlich in `localStorage` (`depot-theme`, gelesen von `js/theme.js`) gespiegelt, damit nichts aufblitzt – keine Depotdaten.
+- **Diagramme** (`js/charts.js`, reines SVG): Kategorienfarben fest nach Slot (Portfolio 1 blau, FTSE 2 orange, S&P 3 aqua, DAX 4 gelb; Klassen Slot 1–6), Hell/Dunkel getrennt gestuft und mit dem Validator der Skill-Palette geprüft. Linie 2 px, Marker r=4 mit Ring, solide Haarlinien, Balken ≤ 24 px mit runder Kappe, Vorjahr grau. Werte per Berührung/Hover/Pfeiltasten in der Anzeige über dem Diagramm („Readout“ mit Linien-Schlüsseln). Kein Kreis-/Donut-Diagramm: Teile eines Ganzen als segmentierter Balken (Klassen) und gerankte Balken (Positionen). Text trägt nie die Serienfarbe. Neue Diagramme gegen die Regeln der Skill `dataviz` prüfen.
+- **Gewichtung:** Basis Marktwert, wenn alle offenen Positionen einen Kurs haben, sonst Einstandswert (nie gemischt). Assetklassen werden grob aus dem Namen geschätzt (`guessClass`: Aktie, ETF, Derivat), pro Position änderbar, eigene Klassen möglich (Einstellungen `classMap`, `customClasses`); die ersten sechs Klassen haben eigene Farben, weitere sind grau. Cash ist nicht enthalten.
+
 ## Roadmap (noch nicht umgesetzt)
 
 - **`tools/kurse_laden.py` komprimiert übertragen** (Header `Accept-Encoding: gzip`, Antwort mit `gzip` entpacken): senkt das Datenvolumen vermutlich von ca. 8–15 MB auf 2–3 MB. Vom Nutzer für später vorgemerkt, noch nicht umsetzen, solange er es nicht freigibt.
