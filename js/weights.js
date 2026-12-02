@@ -33,3 +33,15 @@ export function weights(positions, map = {}, custom = []) {
   for (const it of items) it.slot = slotOf(it.cls);
   return { basis: useValue ? 'Marktwert' : 'Einstandswert', total, items, classes, missing: open.filter((p) => p.value === null).length };
 }
+
+// Auszahlungen von ETFs/Fonds heißen „Ausschüttung“, die von Aktien „Dividende“. Scalable bucht beides als „Distribution“.
+// Fonds = Klasse ETF (manuelle Zuordnung gewinnt, sonst Schätzung aus irgendeinem Namen der ISIN).
+export function fundIsins(txs, classMap = {}) {
+  const names = new Map();
+  for (const t of txs) if (t.isin) names.set(t.isin, [...(names.get(t.isin) ?? []), t.description || '']);
+  const out = new Set();
+  for (const [isin, list] of names) {
+    if (classMap[isin] ? classMap[isin] === 'ETF' : list.some((n) => guessClass(n) === 'ETF')) out.add(isin);
+  }
+  return out;
+}

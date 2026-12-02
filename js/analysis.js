@@ -21,7 +21,7 @@ export function positions(txs, quotes = {}) {
       p.shares -= t.shares; p.cost -= removed;
     } else if (t.type === 'transferIn') {
       const c = t.price > 0 ? t.shares * t.price : 0;
-      if (!(t.price > 0)) p.warning ??= 'Einstandswert einer Einlieferung unbekannt';
+      if (!(t.price > 0)) p.warning ??= t.corp ? 'Einstand einer Kapitalmaßnahme: 0 € (keine Zahlung)' : 'Einstandswert einer Einlieferung unbekannt';
       p.shares += t.shares; p.cost += c;
       if (c > 0) { p.bought += c; p.boughtShares += t.shares; }
     } else if (t.type === 'transferOut') {

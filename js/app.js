@@ -6,7 +6,7 @@ import * as R from './reports.js';
 import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
 import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
 import { lineChart, groupedBars, segBar, bindCharts, MONTHS } from './charts.js';
-import { weights as computeWeights, classNames, guessClass } from './weights.js';
+import { weights as computeWeights, classNames, guessClass, fundIsins } from './weights.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const ICONS = {
@@ -45,9 +45,16 @@ async function load() {
   }
   if (oldQuotes.length) await db.clearStore('quotes');
   state.settings = await db.getSettings();
-  // Depotüberträge verschieben nur Bestände, die Käufe stehen schon in der Historie: standardmäßig ausklammern.
-  state.txs = state.settings.transfers === 'include' ? state.allTxs : state.allTxs.filter((t) => t.type !== 'transferIn' && t.type !== 'transferOut');
   applyTheme();
+  applyTxSettings();
+}
+// Aus den rohen Buchungen die ausgewerteten machen: Depotüberträge standardmäßig ausklammern (die Käufe stehen schon in
+// der Historie; Kapitalmaßnahmen bleiben), Auszahlungen nach Klasse als Dividende (Aktie) oder Ausschüttung (ETF) einordnen.
+function applyTxSettings() {
+  const st = state.settings, funds = fundIsins(state.allTxs, st.classMap);
+  state.txs = state.allTxs
+    .filter((t) => st.transfers === 'include' || t.corp || (t.type !== 'transferIn' && t.type !== 'transferOut'))
+    .map((t) => (t.type === 'distribution' ? { ...t, type: funds.has(t.isin) ? 'distribution' : 'dividend' } : t));
   recompute();
 }
 function recompute() {
@@ -241,7 +248,7 @@ const views = {
     };
     const m = R.monthlyComparison(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
     const chart = groupedBars({ id: 'earn', a: m.cur, b: m.prev, yFormat: fmtEur0, valFormat: fmtEur, aLabel: String(y), bLabel: String(y - 1), label: `${label} je Monat ${y} gegen ${y - 1}` });
-    return `<h2>Laufendes Jahr</h2><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
+    return `<h2>Laufendes Jahr</h2><p class="small mute">Auszahlungen von Aktien zählen als Dividenden, die von ETFs und Fonds als Ausschüttungen (nach der Klasse unter „Gewichtung“).</p><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
       <h2>Monatsvergleich</h2>${chips(Object.entries(R.CATEGORIES).map(([id, c]) => [id, c.label]), state.cat, 'cat')}
       <div class="card">${chart}
       <table class="cmp"><thead><tr><th>Monat</th><th>${y}</th><th>${y - 1}</th></tr></thead><tbody>
@@ -392,7 +399,7 @@ document.addEventListener('change', async (e) => {
     const map = { ...state.settings.classMap };
     if (t.value) map[t.dataset.cls] = t.value; else delete map[t.dataset.cls];
     state.settings = { ...state.settings, classMap: map };
-    await db.saveSettings(state.settings); state.classOpen = true; render();
+    await db.saveSettings(state.settings); state.classOpen = true; applyTxSettings(); render();
   }
 });
 

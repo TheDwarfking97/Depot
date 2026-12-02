@@ -78,3 +78,31 @@ test('Depotübertrag ohne Stückzahl und gruppierte Typfehler', () => {
   assert.ok(sum.shown.some((l) => /„Foo“ in 2 Zeile\(n\)/.test(l)));
   assert.equal(sum.more, 0);
 });
+
+import { fundIsins } from '../js/weights.js';
+import * as R2 from '../js/reports.js';
+test('Typen aus dem Scalable-Export: Taxes und Corporate action werden erkannt (erfundene Werte)', () => {
+  const csv = HEAD
+    + '2024-01-02,12:00:00,Executed,,US0000000001,Security,Corporate action,US0000000001,"0,5","0,00","0,00",,,EUR\r\n'
+    + '2024-02-03,12:00:00,Executed,,SPIN CORP,Security,Corporate action,US0000000001,"-0,5","0,00","0,00",,,EUR\r\n'
+    + '2024-02-03,12:00:00,Executed,,SPIN CORP,Security,Corporate action,US0000000001,"0,5","0,00","0,00",,,EUR\r\n'
+    + '2024-03-03,1:00:00,Executed,,,Cash,Taxes,,,,"10,00","0,00",,EUR\r\n'
+    + '2024-04-10,1:00:00,Executed,,,Cash,Taxes,,,,"-2,00","0,00",,EUR\r\n';
+  const r = parseExport(csv);
+  assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+  assert.deepEqual(r.rows.map((x) => x.type).sort(), ['tax', 'tax', 'transferIn', 'transferIn', 'transferOut']);
+  assert.ok(r.rows.filter((x) => x.corp).length === 3);
+  assert.match(r.warnings.join(' '), /3 Kapitalmaßnahme/); assert.ok(!/Depotübertrag/.test(r.warnings.join(' ')));
+  const pos = A.positions(r.rows)[0];
+  assert.equal(pos.shares, 0.5); assert.equal(pos.cost, 0);          // Abspaltung: Bestand ja, Einstand 0
+  // Steuern vorzeichenrichtig: +10 Erstattung, −2 gezahlt
+  assert.ok(Math.abs(R2.sumRange(r.rows, 'tax', '2020-01-01', '2025-01-01') - (2 - 10)) < 1e-9);
+});
+test('Auszahlungen: ETF = Ausschüttung, Aktie = Dividende, manuelle Zuordnung gewinnt', () => {
+  const txs = [
+    { isin: 'IE00BK5BQT80', description: 'Vanguard FTSE All-World (Acc)' }, { isin: 'US0378331005', description: 'Apple' },
+    { isin: 'US0378331005', description: 'Apple Inc' }, { isin: 'IE000S9YS762', description: 'Linde' },
+  ];
+  assert.deepEqual([...fundIsins(txs)].sort(), ['IE00BK5BQT80']);
+  assert.deepEqual([...fundIsins(txs, { 'IE00BK5BQT80': 'Aktie', IE000S9YS762: 'ETF' })].sort(), ['IE000S9YS762']);
+});

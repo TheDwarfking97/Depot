@@ -7,7 +7,7 @@ export const CATEGORIES = {
   distribution: { label: 'Ausschüttungen', f: (t) => (t.type === 'distribution' ? t.amount : 0) },
   interest: { label: 'Zinsen', f: (t) => (t.type === 'interest' ? t.amount : 0) },
   fee: { label: 'Gebühren', f: (t) => (t.type === 'fee' ? Math.abs(t.amount) : 0) + Math.abs(t.fee || 0) },
-  tax: { label: 'Steuern', f: (t) => (t.type === 'tax' ? Math.abs(t.amount) : 0) + Math.abs(t.tax || 0) },
+  tax: { label: 'Steuern', f: (t) => (t.type === 'tax' ? -t.amount : 0) + Math.abs(t.tax || 0) }, // Buchung „Taxes“: Betrag < 0 = gezahlt, > 0 = Erstattung
 };
 
 export function sumRange(txs, cat, from, to) {
