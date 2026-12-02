@@ -23,6 +23,10 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen). Depotüberträge werden **standardmäßig ignoriert**, weil die ursprünglichen Käufe meist schon in der Historie stehen und der Bestand sonst doppelt zählt; Schalter „Mitrechnen“ unter Import → Depotüberträge (dann Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
 - Leere Felder sind normal (z. B. `isin`, `shares`, `price`, `tax` bei Cash-Buchungen).
 
+## Werkzeuge außerhalb der App
+
+- `tools/kurse_laden.py` (Python, nur Standardbibliothek) lädt **einmalig** Tagesschlusskurse (EUR) für alle Werte der Export-CSV plus Benchmarks von Yahoo Finance und schreibt eine Kurs-CSV (`isin,date,price,currency`) für den App-Import. Es läuft vom Nutzer **selbst** auf dem Handy (Termux) oder Rechner, nicht in der App und nicht in Claudes Sitzung; die App selbst bleibt ohne Netzwerkzugriff. Es wird mit den App-Dateien auf Pages veröffentlicht (`/tools/kurse_laden.py`). Kurse werden zu Rohkursen zurückgerechnet (Splits), weil gebuchte Stückzahlen die damaligen sind. Tests: `python3 -m unittest tests/test_kurse_laden.py`.
+
 ## Fehlermeldungen beim Import
 
 - Fehlende Pflichtspalten mit Namen auflisten („Es fehlen die Spalten: isin, amount“).
@@ -33,7 +37,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Entwicklung
 
 - Kein Build-Schritt: statische Dateien, ES-Module, kein Framework. Lokal starten z. B. mit `python3 -m http.server` im Repo-Root (Service Worker/IndexedDB brauchen `http://localhost` oder HTTPS, nicht `file://`).
-- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs`.
+- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs` und `python3 -m unittest tests/test_kurse_laden.py`.
 - Veröffentlichung: `.github/workflows/pages.yml` stellt nur die statischen App-Dateien auf GitHub Pages (Push auf `main`). Neue App-Dateien/-Ordner dort im `cp`-Schritt ergänzen. Der Host liefert nur Code aus, nie Depotdaten.
 - Service Worker (`sw.js`) arbeitet „Netzwerk zuerst“ (nur eigene Dateien), der Cache dient nur offline. Neue Dateien trotzdem in `FILES` eintragen, sonst fehlen sie offline. Bei jeder Änderung `CACHE` hochzählen.
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.

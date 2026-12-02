@@ -19,7 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/depot.test.mjs
+      - run: node --test tests/depot.test.mjs tests/series.test.mjs
+      - run: python3 -m unittest tests/test_kurse_laden.py
   deploy:
     needs: test
     runs-on: ubuntu-latest
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir _site
-          cp -r index.html styles.css manifest.webmanifest sw.js js icons _site/
+          cp -r index.html styles.css manifest.webmanifest sw.js js icons tools _site/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
