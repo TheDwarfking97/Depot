@@ -5,8 +5,8 @@ import * as S from './series.js';
 import * as R from './reports.js';
 import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
 import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
-import { lineChart, groupedBars, segBar, bindCharts, MONTHS } from './charts.js';
-import { weights as computeWeights, classNames, guessClass, fundIsins, DIMENSIONS } from './weights.js';
+import { lineChart, multiBars, cumLines, segBar, bindCharts } from './charts.js';
+import { weights as computeWeights, classNames, classOf, fundIsins, DIMENSIONS } from './weights.js';
 import { makeExtras } from './views_extra.js';
 import { buildBackup, validateBackup } from './backup.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
@@ -24,6 +24,7 @@ const TABS = [['portfolio', 'Portfolio', 'Portfolio'], ['kpi', 'Kennzahlen', 'KP
 const state = {
   tab: 'portfolio', txs: [], history: {}, pos: [], series: null,
   settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
+  earnYears: null, earnMode: 'bars',
   sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
@@ -67,10 +68,10 @@ function recompute() {
 
 function render() {
   $('#tabs').innerHTML = TABS.map(([id, title, l]) => `<button data-tab="${id}" aria-label="${title}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
-  $('#title').textContent = state.sub === 'tx' ? 'Buchungen' : state.sub === 'detail' ? (state.pos.find((q) => q.isin === state.detail)?.name || 'Position') : TABS.find(([id]) => id === state.tab)[1];
+  $('#title').textContent = state.sub === 'tx' ? 'Buchungen' : state.sub === 'matrix' ? 'Monate im Jahresvergleich' : state.sub === 'detail' ? (state.pos.find((q) => q.isin === state.detail)?.name || 'Position') : TABS.find(([id]) => id === state.tab)[1];
   const m = state.message ? msg(state.message.kind, state.message.html) : '';
   state.message = null;
-  $('#view').innerHTML = m + (state.sub === 'tx' ? X.txView() : state.sub === 'detail' ? X.detail() : views[state.tab]());
+  $('#view').innerHTML = m + (state.sub === 'tx' ? X.txView() : state.sub === 'matrix' ? X.matrixView() : state.sub === 'detail' ? X.detail() : views[state.tab]());
   bindCharts($('#view'));
 }
 
@@ -243,7 +244,8 @@ const views = {
     if (!state.txs.length) return needData();
     const st = state.settings, dim = DIMENSIONS[state.dim], isCls = state.dim === 'cls';
     const map = isCls ? st.classMap : st.dimMaps[state.dim], custom = isCls ? st.customClasses : st.dimCustom[state.dim];
-    const w = computeWeights(state.pos, map, custom, dim), names = classNames(custom, dim.base);
+    const posF = state.pos.map((p) => ({ ...p, fund: classOf(p, st.classMap) === 'ETF' }));   // ETFs brauchen bei Region/Branche keine Zuordnung
+    const w = computeWeights(posF, map, custom, dim), names = classNames(custom, dim.base);
     const dims = chips(Object.entries(DIMENSIONS).map(([id, d]) => [id, d.label]), state.dim, 'dim');
     if (!w.items.length) return dims + '<div class="empty">Keine offenen Positionen.</div>';
     const seg = segBar({ label: `Gewichtung nach ${dim.label}`, parts: w.classes.map((c) => ({ label: c.name, share: c.share, slot: c.slot })) });
@@ -257,9 +259,9 @@ const views = {
         <progress max="100" value="${(i.share * 100).toFixed(1)}" aria-label="${esc(i.name)} ${fmtPctPlain(i.share)}"></progress>
         <div class="sub"><span><i class="dot k${i.slot}"></i>${esc(i.cls)}</span><span>${fmtEur0(i.amount)}</span></div>`, 'rank')).join('')}
       <details class="card" id="classdet" ${state.classOpen ? 'open' : ''}><summary>${esc(dim.label)} zuordnen</summary>
-        <p class="small mute">${isCls ? 'Die App schätzt die Klasse aus dem Namen (Aktie, ETF, Derivat). Hier kannst du jede Position umstellen und eigene Klassen anlegen.' : `${esc(dim.label)} kann die App nicht erkennen. Lege Gruppen an und ordne deine Positionen zu.`}</p>
+        <p class="small mute">${isCls ? 'Die App schätzt die Klasse aus dem Namen (Aktie, ETF, Derivat). Hier kannst du jede Position umstellen und eigene Klassen anlegen.' : dim.label === 'Region' ? 'Die Region schätzt die App aus dem Länderkürzel der ISIN (Sitzland der Aktie), du kannst sie ändern. ETFs brauchen keine Zuordnung und stehen in einer eigenen Gruppe.' : 'Die Branche kann die App nicht erkennen. Lege Gruppen an und ordne deine Aktien zu. ETFs brauchen keine Zuordnung und stehen in einer eigenen Gruppe.'}</p>
         ${free.length ? `<div class="chips">${free.map((x) => `<button class="chip" data-suggest="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
-        ${w.items.map((i, n) => `<label for="cl-${n}">${esc(i.name)}</label><select id="cl-${n}" data-cls="${esc(i.isin)}"><option value="">Automatisch (${esc(dim.guess({ name: i.name }))})</option>${names.map((c) => `<option value="${esc(c)}" ${map[i.isin] === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`).join('')}
+        ${w.items.filter((i) => !i.fund || isCls).map((i, n) => `<label for="cl-${n}">${esc(i.name)}</label><select id="cl-${n}" data-cls="${esc(i.isin)}"><option value="">Automatisch (${esc(dim.guess({ name: i.name, isin: i.isin }))})</option>${names.map((c) => `<option value="${esc(c)}" ${map[i.isin] === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`).join('')}
         <label for="newclass">Neue Gruppe anlegen</label><input id="newclass" type="text" maxlength="24" placeholder="Name der Gruppe">
         <div class="actions"><button class="ghost" id="addclass">Hinzufügen</button></div>
         <p class="small mute">Die ersten sechs Gruppen haben eigene Farben, weitere erscheinen grau.</p></details>`;
@@ -273,29 +275,36 @@ const views = {
       const x = R.ytdSummary(state.txs, c, today), neg = c === 'fee' || c === 'tax';
       return kpi(`${R.CATEGORIES[c].label} ${y} YTD`, fmtEur(x.ytd), '', `Vorjahr bis heute ${fmtEur(x.ytdPrev)}${x.deltaPct !== null ? ` (${fmtPct(x.deltaPct)})` : ''}<br>Vorjahr gesamt ${fmtEur(x.prevYear)}`);
     };
-    const m = R.monthlyComparison(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
-    const chart = groupedBars({ id: 'earn', a: m.cur, b: m.prev, yFormat: fmtEur0, valFormat: fmtEur, aLabel: String(y), bLabel: String(y - 1), label: `${label} je Monat ${y} gegen ${y - 1}` });
+    const all = R.monthlySeries(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
+    const avail = all.map((x) => x.year), sel = (state.earnYears ?? [y, y - 1]).filter((yr) => avail.includes(yr)).sort((a, b) => b - a).slice(0, 4);
+    const picked = sel.length ? sel : [avail[0]], slot = (yr) => Math.min(y - yr + 1, 7);       // Farbe folgt dem Jahr: aktuelles Jahr = Slot 1
+    const rows = picked.map((yr) => all.find((x) => x.year === yr));
+    const series = rows.map((r) => ({ label: r.year === y ? `${r.year} (bisher)` : String(r.year), slot: slot(r.year), values: r.months, cum: r.cum }));
+    const totals = rows.map((r, k) => ({ label: series[k].label, slot: series[k].slot, value: r.total }));
+    const common = { id: 'earn', series, totals, yFormat: fmtEur0, valFormat: fmtEur };
+    const chart = state.earnMode === 'cum' ? cumLines({ ...common, label: `${label}, kumuliert je Monat` }) : multiBars({ ...common, label: `${label} je Monat` });
+    const yearChips = `<div class="chips" role="group" aria-label="Jahre">${avail.slice(0, 8).map((yr) => `<button class="chip" data-year="${yr}" aria-pressed="${picked.includes(yr)}"><i class="dot yc${slot(yr)}"></i>${yr}</button>`).join('')}</div>`;
+    const MN = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
     return `<h2>Laufendes Jahr</h2><p class="small mute">Auszahlungen von Aktien zählen als Dividenden, die von ETFs und Fonds als Ausschüttungen (nach der Klasse unter „Gewichtung“).</p><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
       <h2>Monatsvergleich</h2>${chips(Object.entries(R.CATEGORIES).map(([id, c]) => [id, c.label]), state.cat, 'cat')}
+      ${yearChips}${chips([['bars', 'Balken'], ['cum', 'Kumuliert']], state.earnMode, 'emode')}
       <div class="card">${chart}
-      <table class="cmp"><thead><tr><th>Monat</th><th>${y}</th><th>${y - 1}</th></tr></thead><tbody>
-      ${MONTHS.map((n, i) => `<tr><th>${n}</th><td>${m.cur[i] === null ? '·' : fmtEur(m.cur[i])}</td><td>${fmtEur(m.prev[i])}</td></tr>`).join('')}</tbody></table>
-      <p class="small mute">Beträge sind netto laut Export (nach Quellensteuer).</p></div>
+      <table class="cmp"><thead><tr><th>Monat</th>${series.map((x) => `<th>${esc(x.label)}</th>`).join('')}</tr></thead><tbody>
+      ${MN.map((n, i) => `<tr><th>${n}</th>${rows.map((r) => `<td>${r.months[i] === null ? '·' : fmtEur(r.months[i])}</td>`).join('')}</tr>`).join('')}
+      <tr class="sum"><th>Summe</th>${rows.map((r) => `<td>${fmtEur(r.total)}</td>`).join('')}</tr></tbody></table>
+      <p class="small mute">Bis zu 4 Jahre wählbar. Beträge netto laut Export (nach Quellensteuer). Das laufende Jahr zählt bis heute.</p></div>
       ${X.dividends()}${X.taxYearSection()}`;
   },
 
   invest() {
     if (!state.txs.length) return needData();
-    const today = todayIso(), k = R.investKpis(state.txs, today), mx = R.investMatrix(state.txs, state.metric, today), cb = R.cashBalance(state.txs, today);
+    const today = todayIso(), k = R.investKpis(state.txs, today), cb = R.cashBalance(state.txs, today);
     return `<div class="grid">
       ${kpi('Eingezahlt', fmtEur0(k.paidIn), '', 'Einzahlungen minus Auszahlungen')}
       ${kpi('Investiert', fmtEur0(k.invested), '', 'alle Käufe minus alle Verkäufe')}
       ${kpi('Eingezahlt YTD', fmtEur0(k.paidInYtd), '', `Ø ${fmtEur0(k.paidInAvg12)} pro Monat (12 M.)`)}
       ${kpi('Investiert YTD', fmtEur0(k.investedYtd), '', `Ø ${fmtEur0(k.investedAvg12)} pro Monat (12 M.)`)}</div>
-      <h2>Monate im Jahresvergleich</h2>${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
-      <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
-      ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : Math.abs(v) < 0.5 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
-      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Kräftigere Farbe = mehr Kapital.</p>
+      <h2>Monate im Jahresvergleich</h2>${X.heatCard()}
       <h2>Barbestand laut Buchungen</h2><div class="card">
         <div class="row"><div><b>Rechnerischer Barbestand</b><div class="small mute">${cb.last ? `Stand letzte Buchung ${esc(fmtDate(cb.last))}` : ''}</div></div><div><b>${fmtEur(cb.total)}</b></div></div>
         <p class="small mute">Das sollte deinem Kontostand (Verrechnungskonto) bei Scalable entsprechen. Weicht er ab, fehlt eine Buchung im Export oder eine Zeile wurde nicht übernommen.</p>
@@ -377,6 +386,14 @@ document.addEventListener('click', async (e) => {
   const d = b.dataset;
   if (d.tab || d.go) { state.tab = d.tab || d.go; state.sub = null; render(); scrollTo(0, 0); return; }
   if ('back' in d) { state.sub = null; state.detail = null; render(); scrollTo(0, 0); return; }
+  if (d.year) {
+    const yr = Number(d.year), cur = state.earnYears ?? [Number(todayIso().slice(0, 4)), Number(todayIso().slice(0, 4)) - 1];
+    let next = cur.includes(yr) ? cur.filter((x) => x !== yr) : [...cur, yr];
+    next = next.sort((a, b) => b - a).slice(0, 4);                                    // höchstens 4 Jahre, die ältesten fallen heraus
+    state.earnYears = next.length ? next : cur; return render();
+  }
+  if (d.emode) { state.earnMode = d.emode; return render(); }
+  if ('matrix' in d) { state.sub = 'matrix'; render(); scrollTo(0, 0); return; }
   if (d.dim) { state.dim = d.dim; state.classOpen = false; return render(); }
   if (d.taxyear) { state.taxYear = d.taxyear; return render(); }
   if (d.allow) { await patchSettings({ allowance: Number(d.allow) === 2000 ? 2000 : 1000 }); return render(); }

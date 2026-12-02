@@ -98,7 +98,7 @@ test('Erträge: YTD, Vorjahr, Monatsvergleich', () => {
   const y = R.ytdSummary(ytx, 'income', '2026-06-15');
   assert.equal(y.ytd, 12); assert.equal(y.ytdPrev, 10); assert.equal(y.prevYear, 17);
   assert.equal(R.ytdSummary(ytx, 'fee', '2026-06-15').ytd, 6); // 5 Fee-Buchung + 1 Order-Gebühr
-  const m = R.monthlyComparison(ytx, 'income', '2026-06-15');
+  const ms = R.monthlySeries(ytx, 'income', '2026-06-15'), m = { cur: ms.find((x) => x.year === 2026).months, prev: ms.find((x) => x.year === 2025).months };
   assert.equal(m.cur[2], 12); assert.equal(m.prev[2], 10); assert.equal(m.cur[6], null); assert.equal(m.prev[10], 7);
   assert.equal(R.sameDayLastYear('2024-02-29'), '2023-02-28');
 });
