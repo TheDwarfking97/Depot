@@ -287,12 +287,13 @@ const views = {
         result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${sum.shown.map((e) => `<li>${esc(e)}</li>`).join('')}${sum.more ? `<li>… und ${sum.more} weitere</li>` : ''}</ul>`) : '')
           + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
           + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige Buchung(en) bereit${r.skipped ? `, ${r.skipped} nicht ausgeführte übersprungen` : ''}.`)
-          + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren'}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
+          + (r.rows.length && state.allTxs.length ? msg('info', `Der bisherige Datensatz (${state.allTxs.length} Buchungen) wird <b>ersetzt</b>. Kurse, Klassenzuordnungen und Einstellungen bleiben erhalten.`) : '')
+          + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${state.allTxs.length ? (r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen und ersetzen' : 'Alten Datensatz ersetzen') : (r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren')}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
       }
     }
     const cov = coverage();
     return `<div class="card"><b>Scalable-Export (CSV) importieren</b>
-      <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Erneuter Import erzeugt keine Duplikate.</p>
+      <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Ein neuer Import ersetzt den bisherigen Datensatz; Kurse und Einstellungen bleiben.</p>
       <input type="file" id="file" accept=".csv,text/csv" hidden><button class="primary" id="pick">CSV-Datei wählen</button></div>${result}
       <h2>Schlusskurse eintragen</h2><div class="card">
         <p class="mute">Es gibt keinen Online-Abruf. Du trägst die Schlusskurse selbst ein, jeder Tag landet in der Kurshistorie, die so mit der Zeit wächst.</p>
@@ -370,9 +371,9 @@ document.addEventListener('click', async (e) => {
     state.message = { kind: 'ok', html: `${n} Kurs(e) übernommen.` }; state.tab = 'portfolio'; render();
   } else if (b.id === 'cancel') { state.importResult = null; render(); }
   else if (b.id === 'commit') {
-    const r = await db.addTransactions(state.importResult.rows);
+    const r = await db.replaceTransactions(state.importResult.rows);
     state.importResult = null; await load();
-    state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.duplicates ? `, ${r.duplicates} bereits vorhanden` : ''}.` };
+    state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.removed ? `, der bisherige Datensatz (${r.removed} Buchungen) wurde ersetzt` : ''}.` };
     state.tab = 'kpi'; render();
   } else if (b.id === 'saveSettings') {
     const benchmarks = {}, bad = [];

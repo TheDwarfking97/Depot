@@ -32,7 +32,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Fehlende Pflichtspalten mit Namen auflisten („Es fehlen die Spalten: isin, amount“).
 - Fehlerhafte Zeilen mit Zeilennummer, Spalte und Wert nennen („Zeile 7, Spalte ‚shares‘: ‚5,921,364‘ ist keine gültige Zahl“).
 - Kein Import in IndexedDB, solange Pflichtspalten fehlen; bei Einzelzeilenfehlern dem Nutzer die Wahl lassen (abbrechen oder fehlerfreie Zeilen übernehmen).
-- Erneuter Import darf keine Duplikate erzeugen (Zeilen anhand stabiler Merkmale abgleichen).
+- Ein neuer Scalable-Import **ersetzt** den bisherigen Buchungsdatensatz komplett (Entscheidung des Nutzers), in einer Transaktion. Kurse, Klassenzuordnungen und Einstellungen bleiben. Vorher zeigt die App, wie viele Buchungen ersetzt werden; bei Fehlern in der Datei (Pflichtspalten, leer) bleibt der alte Datensatz unangetastet. Die Schlüssel der Zeilen (`key`) bleiben nötig, damit gleiche Zeilen innerhalb einer Datei nicht kollidieren.
 
 ## Entwicklung
 

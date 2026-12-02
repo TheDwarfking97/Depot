@@ -21,16 +21,17 @@ async function store(name, mode = 'readonly') { return (await open()).transactio
 export const getAll = async (n) => wrap((await store(n)).getAll());
 export const put = async (n, v) => wrap((await store(n, 'readwrite')).put(v));
 export const clearStore = async (n) => wrap((await store(n, 'readwrite')).clear());
-export async function addTransactions(rows) {
+// Ersetzt den gesamten Buchungsbestand durch den neuen Datensatz (eine Transaktion: alles oder nichts).
+// Kurse, Klassenzuordnungen und Einstellungen bleiben unberührt.
+export async function replaceTransactions(rows) {
   const db = await open();
-  const existing = new Set(await wrap(db.transaction('transactions').objectStore('transactions').getAllKeys()));
-  const fresh = rows.filter((r) => !existing.has(r.key));
-  await new Promise((res, rej) => {
-    const tx = db.transaction('transactions', 'readwrite');
-    fresh.forEach((r) => tx.objectStore('transactions').put(r));
-    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('transactions', 'readwrite'), st = tx.objectStore('transactions');
+    let removed = 0;
+    st.count().onsuccess = (e) => { removed = e.target.result; st.clear(); rows.forEach((r) => st.put(r)); };
+    tx.oncomplete = () => resolve({ added: rows.length, removed });
+    tx.onerror = tx.onabort = () => reject(tx.error);
   });
-  return { added: fresh.length, duplicates: rows.length - fresh.length };
 }
 export async function getSettings() {
   const d = { id: 'main', benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system' };
