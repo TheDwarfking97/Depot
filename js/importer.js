@@ -6,10 +6,12 @@ export const KNOWN_TYPES = {
   'Buy': 'buy', 'Sell': 'sell', 'Savings plan': 'buy',
   'Distribution': 'distribution', 'Dividend': 'dividend',
   'Deposit': 'deposit', 'Withdrawal': 'withdrawal',
-  'Fee': 'fee', 'Tax': 'tax', 'Interest': 'interest',
+  'Fee': 'fee', 'Tax': 'tax', 'Taxes': 'tax', 'Interest': 'interest', // Taxes: positiver Betrag = Erstattung, negativer = gezahlt
   'Cash Transfer In': 'deposit', 'Cash Transfer Out': 'withdrawal',
   // Depotübertrag: Richtung folgt aus dem Vorzeichen der Stückzahl (+ Einlieferung, − Auslieferung)
   'Security transfer': 'securityTransfer',
+  // Kapitalmaßnahme (z. B. Abspaltung, Split): ändert den Bestand ohne Zahlung, wird immer mitgerechnet
+  'Corporate action': 'securityTransfer',
 };
 const LOOKUP = new Map(Object.entries(KNOWN_TYPES).map(([k, v]) => [k.toLowerCase(), v]));
 export const typeOf = (raw) => LOOKUP.get(String(raw ?? '').trim().toLowerCase());
@@ -54,7 +56,7 @@ export function parseExport(text) {
   if (!body.length) { res.fatal.push('Die Datei enthält nur eine Kopfzeile, aber keine Buchungen.'); return res; }
 
   const seen = new Map();
-  let transfers = 0;
+  let transfers = 0, corps = 0;
   res.total = body.length;
   for (const { line, cells } of body) {
     const get = (c) => (c in idx ? (cells[idx[c]] ?? '').trim() : '');
@@ -72,7 +74,7 @@ export function parseExport(text) {
     if (time && !validTime(time)) err('time', `„${time}“ ist keine gültige Uhrzeit (erwartet H:MM:SS).`);
     const typeRaw = get('type');
     let type = typeOf(typeRaw);
-    const isTransfer = type === 'securityTransfer';
+    const isTransfer = type === 'securityTransfer', isCorp = isTransfer && /corporate action/i.test(typeRaw);
     if (!type) err('type', `Unbekannter Buchungstyp „${typeRaw}“.`);
     const nums = {};
     for (const c of ['shares', 'price', 'amount', 'fee', 'tax']) {
@@ -85,7 +87,7 @@ export function parseExport(text) {
       if (!get('isin')) err('isin', 'ISIN fehlt bei einem Depotübertrag.');
       if (nums.shares === null && !errs.some((e) => e.col === 'shares')) err('shares', 'Stückzahl fehlt bei einem Depotübertrag.');
       else if (nums.shares === 0) err('shares', 'Stückzahl 0 bei einem Depotübertrag.');
-      else if (nums.shares !== null) { type = nums.shares < 0 ? 'transferOut' : 'transferIn'; nums.shares = Math.abs(nums.shares); transfers++; }
+      else if (nums.shares !== null) { type = nums.shares < 0 ? 'transferOut' : 'transferIn'; nums.shares = Math.abs(nums.shares); if (isCorp) corps++; else transfers++; }
     }
     const currency = get('currency');
     if (currency !== 'EUR') err('currency', `Währung „${currency}“ wird nicht unterstützt (nur EUR).`);
@@ -105,12 +107,13 @@ export function parseExport(text) {
     const n = (seen.get(base) ?? 0) + 1; seen.set(base, n);
     res.rows.push({
       key: `${base}#${n}`, date, time: normTime(time), type, typeRaw, description: get('description'),
-      isin: get('isin'), reference: get('reference'), assetType: get('assetType'),
+      isin: get('isin'), corp: isCorp || undefined, reference: get('reference'), assetType: get('assetType'),
       shares: nums.shares, price: nums.price, amount: nums.amount ?? 0, fee: nums.fee ?? 0, tax: nums.tax ?? 0, currency,
     });
   }
   res.errorLines = new Set(res.errors.map((e) => e.line)).size;
   if (transfers) res.warnings.push(`${transfers} Depotübertrag/-überträge erkannt. Sie werden standardmäßig nicht mitgerechnet, weil die ursprünglichen Käufe meist schon in der Historie stehen (Einstellung unter „Import“ → Depotüberträge).`);
+  if (corps) res.warnings.push(`${corps} Kapitalmaßnahme(n) erkannt (z. B. Abspaltung oder Split): Der Bestand wird angepasst, der Einstand ist 0 €, weil keine Zahlung fließt.`);
   return res;
 }
 

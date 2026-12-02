@@ -20,7 +20,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Datum `YYYY-MM-DD`, Uhrzeit `H:MM:SS` (Stunde ohne führende Null möglich).
 - Zahlen im deutschen Format: Dezimalkomma, Punkt als Tausendertrenner (`"1.715,34"`), daher gequotet.
 - Vorzeichen: Käufe/Sparplan/Gebühren negativ, Verkäufe/Einzahlungen/Ausschüttungen positiv.
-- `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen). Depotüberträge werden **standardmäßig ignoriert**, weil die ursprünglichen Käufe meist schon in der Historie stehen und der Bestand sonst doppelt zählt; Schalter „Mitrechnen“ unter Import → Depotüberträge (dann Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
+- `type`-Werte (Groß-/Kleinschreibung egal): `Buy`, `Sell`, `Savings plan`, `Distribution`, `Dividend`, `Deposit`, `Withdrawal`, `Fee`, `Tax`, `Interest`, `Cash Transfer In` (= Einzahlung), `Cash Transfer Out` (= Auszahlung), `Security transfer` (Depotübertrag: positive Stückzahl = Einlieferung, negative = Auslieferung; Betrag darf fehlen). Depotüberträge werden **standardmäßig ignoriert**, weil die ursprünglichen Käufe meist schon in der Historie stehen und der Bestand sonst doppelt zählt; Schalter „Mitrechnen“ unter Import → Depotüberträge (dann Einstand aus Zeilenkurs, Zahlungsstrom neutral in der Rendite). Aus dem echten Export kommen außerdem `Taxes` (= `tax`; positiver Betrag = Erstattung, negativer = gezahlt) und `Corporate action` (Kapitalmaßnahme, z. B. Abspaltung/Split: ändert den Bestand ohne Zahlung, Einstand 0 €, wird **immer** mitgerechnet, auch wenn Depotüberträge ignoriert werden; Kennzeichen `corp`). `Security transfer` kommt dort als Paar (Auslieferung und Einlieferung gleicher Stückzahl) und hebt sich auf. Scalable bucht **alle** Auszahlungen als `Distribution`, auch Aktiendividenden; `Dividend` gibt es im Export nicht. Darum: Auszahlung einer Position der Klasse ETF = Ausschüttung, sonst Dividende (`fundIsins` in `js/weights.js`, manuelle Klassenzuordnung gewinnt). Testdaten sind immer erfunden, nie Zeilen aus dem echten Export. Unbekannte Werte melden (gruppiert je Wert), nicht ignorieren. Neue Typen aus echten Exporten hier und in `KNOWN_TYPES` ergänzen.
 - Leere Felder sind normal (z. B. `isin`, `shares`, `price`, `tax` bei Cash-Buchungen).
 
 ## Werkzeuge außerhalb der App
@@ -32,12 +32,12 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Fehlende Pflichtspalten mit Namen auflisten („Es fehlen die Spalten: isin, amount“).
 - Fehlerhafte Zeilen mit Zeilennummer, Spalte und Wert nennen („Zeile 7, Spalte ‚shares‘: ‚5,921,364‘ ist keine gültige Zahl“).
 - Kein Import in IndexedDB, solange Pflichtspalten fehlen; bei Einzelzeilenfehlern dem Nutzer die Wahl lassen (abbrechen oder fehlerfreie Zeilen übernehmen).
-- Erneuter Import darf keine Duplikate erzeugen (Zeilen anhand stabiler Merkmale abgleichen).
+- Ein neuer Scalable-Import **ersetzt** den bisherigen Buchungsdatensatz komplett (Entscheidung des Nutzers), in einer Transaktion. Kurse, Klassenzuordnungen und Einstellungen bleiben. Vorher zeigt die App, wie viele Buchungen ersetzt werden; bei Fehlern in der Datei (Pflichtspalten, leer) bleibt der alte Datensatz unangetastet. Die Schlüssel der Zeilen (`key`) bleiben nötig, damit gleiche Zeilen innerhalb einer Datei nicht kollidieren.
 
 ## Entwicklung
 
 - Kein Build-Schritt: statische Dateien, ES-Module, kein Framework. Lokal starten z. B. mit `python3 -m http.server` im Repo-Root (Service Worker/IndexedDB brauchen `http://localhost` oder HTTPS, nicht `file://`).
-- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs` und `python3 -m unittest tests/test_kurse_laden.py`.
+- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs tests/features.test.mjs` und `python3 -m unittest tests/test_kurse_laden.py`.
 - Veröffentlichung: `.github/workflows/pages.yml` stellt nur die statischen App-Dateien auf GitHub Pages (Push auf `main`). Neue App-Dateien/-Ordner dort im `cp`-Schritt ergänzen. Der Host liefert nur Code aus, nie Depotdaten.
 - Service Worker (`sw.js`) arbeitet „Netzwerk zuerst“ (nur eigene Dateien), der Cache dient nur offline. Neue Dateien trotzdem in `FILES` eintragen, sonst fehlen sie offline. Bei jeder Änderung `CACHE` hochzählen.
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.
@@ -50,13 +50,21 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - **Rendite = zeitgewichtet (TWR):** Käufe/Verkäufe sind neutrale Zahlungsströme, Ausschüttungen/Dividenden zählen als Ertrag. Persönliche Rendite = XIRR. Volatilität = annualisierte Streuung der Tagesrenditen (mind. 20 Werte). Rückgang = Max. Drawdown.
 - **Benchmarks** (FTSE All-World, S&P 500, DAX) sind EUR-notierte, thesaurierende ETFs, per ISIN in „Import“ einstellbar (Standard: `IE00BK5BQT80`, `IE00B5BMR087`, `DE0005933931`, vor Gebrauch prüfen). Ihre Kurse trägt der Nutzer wie alle anderen ein.
 - Fehlen Kurse, werden Handelskurse aus den Buchungen als grobe Näherung genutzt; Wochen-/Monatswerte und Kennzahlen brauchen die Kurshistorie.
-- Dividende (`Dividend`) und Ausschüttung (`Distribution`) werden getrennt geführt.
+- Dividende und Ausschüttung werden getrennt geführt (Einordnung nach Klasse, siehe CSV-Format).
 
 ## Darstellung (UI)
 
 - Sechs Tabs: Kennzahlen, Portfolio, Gewichtung, Erträge, Investiert, Import. Modernes, ruhiges Design mit Farb-Token in `styles.css`; Dark Mode folgt dem System oder dem Schalter „Darstellung“ im Import (Einstellung `theme`). Nur die Wahl hell/dunkel wird zusätzlich in `localStorage` (`depot-theme`, gelesen von `js/theme.js`) gespiegelt, damit nichts aufblitzt – keine Depotdaten.
 - **Diagramme** (`js/charts.js`, reines SVG): Kategorienfarben fest nach Slot (Portfolio 1 blau, FTSE 2 orange, S&P 3 aqua, DAX 4 gelb; Klassen Slot 1–6), Hell/Dunkel getrennt gestuft und mit dem Validator der Skill-Palette geprüft. Linie 2 px, Marker r=4 mit Ring, solide Haarlinien, Balken ≤ 24 px mit runder Kappe, Vorjahr grau. Werte per Berührung/Hover/Pfeiltasten in der Anzeige über dem Diagramm („Readout“ mit Linien-Schlüsseln). Kein Kreis-/Donut-Diagramm: Teile eines Ganzen als segmentierter Balken (Klassen) und gerankte Balken (Positionen). Text trägt nie die Serienfarbe. Neue Diagramme gegen die Regeln der Skill `dataviz` prüfen.
 - **Gewichtung:** Basis Marktwert, wenn alle offenen Positionen einen Kurs haben, sonst Einstandswert (nie gemischt). Assetklassen werden grob aus dem Namen geschätzt (`guessClass`: Aktie, ETF, Derivat), pro Position änderbar, eigene Klassen möglich (Einstellungen `classMap`, `customClasses`); die ersten sechs Klassen haben eigene Farben, weitere sind grau. Cash ist nicht enthalten.
+
+## Weitere Funktionen
+
+- **Positionsdetail** (Tippen auf eine Position in Portfolio, Gewichtung, Dividenden, Sparplan): Wert, Ø Kaufkurs, Einstand, Realisiert, Auszahlungen, Yield on Cost, Verlauf, Buchungen. **Buchungsliste** (Import → Buchungen ansehen) mit Suche, Typ- und Jahresfilter.
+- **Sicherung/Wiederherstellung** (`js/backup.js`, Import-Tab): JSON-Datei mit Buchungen, Kursen und Einstellungen (ohne Altlasten wie API-Schlüssel), Version 1. Wiederherstellen ersetzt alles in einer Transaktion und prüft die Datei vorher mit verständlichen Fehlern. Grund: Daten liegen nur im Browser.
+- **Dividenden/Steuer** (`js/reports.js`, Tab Erträge): `amount` einer Auszahlung ist **netto**, `tax` die einbehaltene Steuer (positiv; negativ = Rückbuchung), Brutto = `amount + tax` (am echten Export verifiziert: Steuer/Betrag ≈ 17,7 % bei US-Werten = 15 % Quellensteuer auf brutto). Yield on Cost, Wachstum, Steuerquote, Kalender (Schätzung nach den gleichen Monaten des Vorjahres) und „Steuerjahr (grobe Übersicht)“ mit Sparer-Pauschbetrag 1.000/2.000 €: **keine Steuerberechnung**, ohne Teilfreistellung, Verlustverrechnung, Vorabpauschale. Realisierte Gewinne nach Durchschnittskosten (`realizedYears`).
+- **Kennzahlen:** Abstand zum Hoch, bester/schlechtester Monat, Beta und Korrelation zum FTSE (ab 20 Tagen, braucht FTSE-Kurse), Top 3/Top 5/effektive Positionen, Zielvermögen-Rechner (Rechenbeispiel, keine Prognose; Einstellung `goal`). **Portfolio:** Beitrag der Positionen zum Gewinn (Top 5/Flop 5). **Investiert:** Sparplan je Position (Durchschnittskurs, ausgefallene Monate). **Gewichtung:** zusätzlich Region und Branche (nur manuell zuordenbar, Vorschläge zum Anlegen).
+- Gebühren im echten Export stehen **getrennt** vom Betrag (Spalte `fee` positiv); Einstand = −Betrag + Gebühr, Erlös = Betrag − Gebühr.
 
 ## Roadmap (noch nicht umgesetzt)
 

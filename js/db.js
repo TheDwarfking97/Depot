@@ -1,5 +1,5 @@
 // IndexedDB: einziger Speicherort für Depotdaten. Nichts verlässt den Browser.
-import { DEFAULT_BENCHMARKS, ISIN_RE } from './history.js';
+import { sanitizeSettings } from './backup.js';
 const NAME = 'depot', VERSION = 2;
 let dbp;
 function open() {
@@ -21,29 +21,39 @@ async function store(name, mode = 'readonly') { return (await open()).transactio
 export const getAll = async (n) => wrap((await store(n)).getAll());
 export const put = async (n, v) => wrap((await store(n, 'readwrite')).put(v));
 export const clearStore = async (n) => wrap((await store(n, 'readwrite')).clear());
-export async function addTransactions(rows) {
+// Ersetzt den gesamten Buchungsbestand durch den neuen Datensatz (eine Transaktion: alles oder nichts).
+// Kurse, Klassenzuordnungen und Einstellungen bleiben unberührt.
+export async function replaceTransactions(rows) {
   const db = await open();
-  const existing = new Set(await wrap(db.transaction('transactions').objectStore('transactions').getAllKeys()));
-  const fresh = rows.filter((r) => !existing.has(r.key));
-  await new Promise((res, rej) => {
-    const tx = db.transaction('transactions', 'readwrite');
-    fresh.forEach((r) => tx.objectStore('transactions').put(r));
-    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('transactions', 'readwrite'), st = tx.objectStore('transactions');
+    let removed = 0;
+    st.count().onsuccess = (e) => { removed = e.target.result; st.clear(); rows.forEach((r) => st.put(r)); };
+    tx.oncomplete = () => resolve({ added: rows.length, removed });
+    tx.onerror = tx.onabort = () => reject(tx.error);
   });
-  return { added: fresh.length, duplicates: rows.length - fresh.length };
 }
 export async function getSettings() {
-  const d = { id: 'main', benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system' };
   const s = (await wrap((await store('settings')).get('main'))) ?? {};
-  const benchmarks = { ...d.benchmarks };
-  for (const [k, v] of Object.entries(s.benchmarks ?? {})) if (ISIN_RE.test(v) && k in benchmarks) benchmarks[k] = v;
+  const clean = { id: 'main', ...sanitizeSettings(s) };
   // Altlasten früherer Versionen (API-Schlüssel, Symbole) entfernen – der API-Abruf existiert nicht mehr.
-  const transfers = s.transfers === 'include' ? 'include' : 'ignore', savingsPaidIn = s.savingsPaidIn !== false;
-  const classMap = s.classMap && typeof s.classMap === 'object' ? s.classMap : {};
-  const customClasses = Array.isArray(s.customClasses) ? s.customClasses.filter((c) => typeof c === 'string') : [];
-  const theme = ['light', 'dark'].includes(s.theme) ? s.theme : 'system';
-  if ('apiKey' in s || 'symbols' in s || 'quota' in s) await put('settings', { id: 'main', benchmarks, transfers, savingsPaidIn, classMap, customClasses, theme });
-  return { id: 'main', benchmarks, transfers, savingsPaidIn, classMap, customClasses, theme };
+  if ('apiKey' in s || 'symbols' in s || 'quota' in s) await put('settings', clean);
+  return clean;
+}
+// Sicherung: alles lesen bzw. alles in einer Transaktion ersetzen (Buchungen, Kurse, Einstellungen).
+export async function exportAll() {
+  return { transactions: await getAll('transactions'), history: await getAll('history'), settings: await getSettings() };
+}
+export async function replaceAll({ transactions, history, settings }) {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['transactions', 'history', 'quotes', 'settings'], 'readwrite');
+    for (const n of ['transactions', 'history', 'quotes', 'settings']) tx.objectStore(n).clear();
+    transactions.forEach((t) => tx.objectStore('transactions').put(t));
+    history.forEach((h) => tx.objectStore('history').put(h));
+    tx.objectStore('settings').put({ ...settings, id: 'main' });
+    tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error);
+  });
 }
 export const saveSettings = (s) => put('settings', { ...s, id: 'main' });
 export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history']) await clearStore(n); }

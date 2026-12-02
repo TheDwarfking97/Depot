@@ -6,7 +6,9 @@ import * as R from './reports.js';
 import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
 import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
 import { lineChart, groupedBars, segBar, bindCharts, MONTHS } from './charts.js';
-import { weights as computeWeights, classNames, guessClass } from './weights.js';
+import { weights as computeWeights, classNames, guessClass, fundIsins, DIMENSIONS } from './weights.js';
+import { makeExtras } from './views_extra.js';
+import { buildBackup, validateBackup } from './backup.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const ICONS = {
@@ -20,7 +22,8 @@ const ICONS = {
 const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['weights', 'Gewichtung'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system' }, allTxs: [], classOpen: false,
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
+  sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
 };
@@ -45,9 +48,16 @@ async function load() {
   }
   if (oldQuotes.length) await db.clearStore('quotes');
   state.settings = await db.getSettings();
-  // Depotüberträge verschieben nur Bestände, die Käufe stehen schon in der Historie: standardmäßig ausklammern.
-  state.txs = state.settings.transfers === 'include' ? state.allTxs : state.allTxs.filter((t) => t.type !== 'transferIn' && t.type !== 'transferOut');
   applyTheme();
+  applyTxSettings();
+}
+// Aus den rohen Buchungen die ausgewerteten machen: Depotüberträge standardmäßig ausklammern (die Käufe stehen schon in
+// der Historie; Kapitalmaßnahmen bleiben), Auszahlungen nach Klasse als Dividende (Aktie) oder Ausschüttung (ETF) einordnen.
+function applyTxSettings() {
+  const st = state.settings, funds = fundIsins(state.allTxs, st.classMap);
+  state.txs = state.allTxs
+    .filter((t) => st.transfers === 'include' || t.corp || (t.type !== 'transferIn' && t.type !== 'transferOut'))
+    .map((t) => (t.type === 'distribution' ? { ...t, type: funds.has(t.isin) ? 'distribution' : 'dividend' } : t));
   recompute();
 }
 function recompute() {
@@ -57,10 +67,10 @@ function recompute() {
 
 function render() {
   $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
-  $('#title').textContent = TABS.find(([id]) => id === state.tab)[1];
+  $('#title').textContent = state.sub === 'tx' ? 'Buchungen' : state.sub === 'detail' ? (state.pos.find((q) => q.isin === state.detail)?.name || 'Position') : TABS.find(([id]) => id === state.tab)[1];
   const m = state.message ? msg(state.message.kind, state.message.html) : '';
   state.message = null;
-  $('#view').innerHTML = m + views[state.tab]();
+  $('#view').innerHTML = m + (state.sub === 'tx' ? X.txView() : state.sub === 'detail' ? X.detail() : views[state.tab]());
   bindCharts($('#view'));
 }
 
@@ -112,6 +122,10 @@ function compareRows(w) {
   return rows;
 }
 
+const X = makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso });
+const parseDe = (v) => { const t = String(v).trim().replace(/\./g, '').replace(',', '.'); return t === '' ? null : Number(t); };
+async function patchSettings(p) { state.settings = { ...state.settings, ...p }; await db.saveSettings(state.settings); }
+
 const views = {
   kpi() {
     if (!state.txs.length) return needData();
@@ -133,7 +147,8 @@ const views = {
         ${kpi('Rendite p. a.', orDash(pa, fmtPct), cls(pa), 'seit Beginn, ab 3 Monaten')}
         ${kpi('Persönliche Rendite', orDash(xi, fmtPct), cls(xi), 'XIRR p. a., mit Zahlungszeitpunkten')}
         ${kpi('Volatilität p. a.', orDash(vola, fmtPctPlain), '', vola === null ? 'zu wenige Kurse' : 'Schwankung der Tagesrenditen')}
-        ${kpi('Max. Rückgang', orDash(dd, fmtPct), cls(dd), 'größter Verlust vom Hoch')}</div>`;
+        ${kpi('Max. Rückgang', orDash(dd, fmtPct), cls(dd), 'größter Verlust vom Hoch')}
+        ${X.riskCards(w, bmPoints('ftse'))}</div>`;
       const rows = compareRows(w);
       cmp = `<h2>Vergleich mit Benchmarks · ${state.period === 'MAX' ? 'Max' : state.period}</h2>${benchChips()}
         <div class="card"><table class="cmp"><thead><tr><th></th><th>Rendite</th><th>Vorsprung</th><th>Vola</th><th>Rückgang</th></tr></thead><tbody>
@@ -161,9 +176,10 @@ const views = {
         ${kpi('Erträge gesamt', fmtEur(t.distributions))}</div>
       <h2>Aufbau</h2><div class="grid">
         ${kpi('Positionen', al.items.length)}
-        ${kpi('Größte Position', top ? fmtPctPlain(top.share) : '–', '', top ? esc(top.name || top.isin) : '')}
+        ${X.concentrationCards()}
         ${kpi('Investiert Ø/Monat', fmtEur0(inv.investedAvg12), '', 'Käufe minus Verkäufe, 12 Monate')}
-        ${kpi('Eingezahlt', fmtEur0(inv.paidIn), '', 'Einzahlungen + Sparplan')}</div>`;
+        ${kpi('Eingezahlt', fmtEur0(inv.paidIn), '', 'Einzahlungen + Sparplan')}</div>
+      ${X.goal(t.value !== null ? t.value : t.cost, inv.paidInAvg12)}`;
   },
 
   portfolio() {
@@ -203,8 +219,9 @@ const views = {
         ${chart}
         ${legend.filter((x) => x[2] === 'keine Kurse').map((x) => `<p class="small warn">Keine Kurse für ${esc(x[0])} – im Import eintragen.</p>`).join('')}
         ${perf ? '' : '<p class="small mute">Benchmarks sind auf den Startwert des Portfolios normiert.</p>'}</div>
+      ${X.contribution(w)}
       <h2>Positionen · ${label}</h2>
-      ${list.map((p) => `<div class="card pos-row"><div><b>${esc(p.name)}</b><div class="small mute">${esc(p.isin)}</div></div>
+      ${list.map((p) => `<div class="card pos-row tap" data-pos="${esc(p.isin)}" role="button" tabindex="0"><div><b>${esc(p.name)}</b><div class="small mute">${esc(p.isin)}</div></div>
         <div class="right">${perf ? `<b class="${cls(p.pct)}">${orDash(p.pct, fmtPct)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`
           : `<b>${fmtEur(p.value)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`}</div></div>`).join('') || '<div class="empty">Keine Positionen im Zeitraum.</div>'}
       <div class="actions"><button class="ghost" data-go="import">Kurse eintragen</button></div>`;
@@ -212,23 +229,28 @@ const views = {
 
   weights() {
     if (!state.txs.length) return needData();
-    const st = state.settings, w = computeWeights(state.pos, st.classMap, st.customClasses), names = classNames(st.customClasses);
-    if (!w.items.length) return '<div class="empty">Keine offenen Positionen.</div>';
-    const seg = segBar({ label: 'Gewichtung nach Assetklasse', parts: w.classes.map((c) => ({ label: c.name, share: c.share, slot: c.slot })) });
-    return `<section class="hero"><small>${w.basis} gesamt</small><div class="hero-num">${fmtEur0(w.total)}</div>
-        <div class="hero-sub mute">${w.items.length} Positionen · ${w.classes.length} Klassen${w.missing ? ` · Basis Einstand, für ${w.missing} Position(en) fehlen Kurse` : ''}</div></section>
-      <h2>Nach Assetklasse</h2><div class="card">${seg}
+    const st = state.settings, dim = DIMENSIONS[state.dim], isCls = state.dim === 'cls';
+    const map = isCls ? st.classMap : st.dimMaps[state.dim], custom = isCls ? st.customClasses : st.dimCustom[state.dim];
+    const w = computeWeights(state.pos, map, custom, dim), names = classNames(custom, dim.base);
+    const dims = chips(Object.entries(DIMENSIONS).map(([id, d]) => [id, d.label]), state.dim, 'dim');
+    if (!w.items.length) return dims + '<div class="empty">Keine offenen Positionen.</div>';
+    const seg = segBar({ label: `Gewichtung nach ${dim.label}`, parts: w.classes.map((c) => ({ label: c.name, share: c.share, slot: c.slot })) });
+    const free = dim.suggestions.filter((x) => !names.includes(x));
+    return `${dims}<section class="hero"><small>${w.basis} gesamt</small><div class="hero-num">${fmtEur0(w.total)}</div>
+        <div class="hero-sub mute">${w.items.length} Positionen · ${w.classes.length} ${dim.label === 'Assetklasse' ? 'Klassen' : 'Gruppen'}${w.missing ? ` · Basis Einstand, für ${w.missing} Position(en) fehlen Kurse` : ''}</div></section>
+      <h2>Nach ${dim.label}</h2><div class="card">${seg}
         ${w.classes.map((c) => `<div class="row"><div><i class="dot k${c.slot}"></i> ${esc(c.name)}<div class="small mute">${c.count} Position(en)</div></div><div><b>${fmtPctPlain(c.share)}</b><div class="small mute">${fmtEur0(c.amount)}</div></div></div>`).join('')}</div>
       <h2>Nach Position</h2>
-      ${w.items.map((i) => `<div class="card rank"><div class="top"><span class="name">${esc(i.name)}</span><span class="pct">${fmtPctPlain(i.share)}</span></div>
+      ${w.items.map((i) => X.tapRow(i.isin, `<div class="top"><span class="name">${esc(i.name)}</span><span class="pct">${fmtPctPlain(i.share)}</span></div>
         <progress max="100" value="${(i.share * 100).toFixed(1)}" aria-label="${esc(i.name)} ${fmtPctPlain(i.share)}"></progress>
-        <div class="sub"><span><i class="dot k${i.slot}"></i>${esc(i.cls)}</span><span>${fmtEur0(i.amount)}</span></div></div>`).join('')}
-      <details class="card" id="classdet" ${state.classOpen ? 'open' : ''}><summary>Klassen zuordnen</summary>
-        <p class="small mute">Die App schätzt die Klasse aus dem Namen (Aktie, ETF, Derivat). Hier kannst du jede Position umstellen und eigene Klassen anlegen.</p>
-        ${w.items.map((i, n) => `<label for="cl-${n}">${esc(i.name)}</label><select id="cl-${n}" data-cls="${esc(i.isin)}"><option value="">Automatisch (${esc(guessClass(i.name))})</option>${names.map((c) => `<option value="${esc(c)}" ${st.classMap[i.isin] === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`).join('')}
-        <label for="newclass">Neue Klasse anlegen</label><input id="newclass" type="text" maxlength="24" placeholder="z. B. Dividendenwerte">
-        <div class="actions"><button class="ghost" id="addclass">Klasse hinzufügen</button></div>
-        <p class="small mute">Die ersten sechs Klassen haben eigene Farben, weitere erscheinen grau.</p></details>`;
+        <div class="sub"><span><i class="dot k${i.slot}"></i>${esc(i.cls)}</span><span>${fmtEur0(i.amount)}</span></div>`, 'rank')).join('')}
+      <details class="card" id="classdet" ${state.classOpen ? 'open' : ''}><summary>${esc(dim.label)} zuordnen</summary>
+        <p class="small mute">${isCls ? 'Die App schätzt die Klasse aus dem Namen (Aktie, ETF, Derivat). Hier kannst du jede Position umstellen und eigene Klassen anlegen.' : `${esc(dim.label)} kann die App nicht erkennen. Lege Gruppen an und ordne deine Positionen zu.`}</p>
+        ${free.length ? `<div class="chips">${free.map((x) => `<button class="chip" data-suggest="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+        ${w.items.map((i, n) => `<label for="cl-${n}">${esc(i.name)}</label><select id="cl-${n}" data-cls="${esc(i.isin)}"><option value="">Automatisch (${esc(dim.guess({ name: i.name }))})</option>${names.map((c) => `<option value="${esc(c)}" ${map[i.isin] === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`).join('')}
+        <label for="newclass">Neue Gruppe anlegen</label><input id="newclass" type="text" maxlength="24" placeholder="Name der Gruppe">
+        <div class="actions"><button class="ghost" id="addclass">Hinzufügen</button></div>
+        <p class="small mute">Die ersten sechs Gruppen haben eigene Farben, weitere erscheinen grau.</p></details>`;
   },
 
   earn() {
@@ -241,12 +263,13 @@ const views = {
     };
     const m = R.monthlyComparison(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
     const chart = groupedBars({ id: 'earn', a: m.cur, b: m.prev, yFormat: fmtEur0, valFormat: fmtEur, aLabel: String(y), bLabel: String(y - 1), label: `${label} je Monat ${y} gegen ${y - 1}` });
-    return `<h2>Laufendes Jahr</h2><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
+    return `<h2>Laufendes Jahr</h2><p class="small mute">Auszahlungen von Aktien zählen als Dividenden, die von ETFs und Fonds als Ausschüttungen (nach der Klasse unter „Gewichtung“).</p><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
       <h2>Monatsvergleich</h2>${chips(Object.entries(R.CATEGORIES).map(([id, c]) => [id, c.label]), state.cat, 'cat')}
       <div class="card">${chart}
       <table class="cmp"><thead><tr><th>Monat</th><th>${y}</th><th>${y - 1}</th></tr></thead><tbody>
       ${MONTHS.map((n, i) => `<tr><th>${n}</th><td>${m.cur[i] === null ? '·' : fmtEur(m.cur[i])}</td><td>${fmtEur(m.prev[i])}</td></tr>`).join('')}</tbody></table>
-      <p class="small mute">„Betrag“ ist der gebuchte Wert laut Export; Steuern werden separat ausgewiesen.</p></div>`;
+      <p class="small mute">Beträge sind netto laut Export (nach Quellensteuer).</p></div>
+      ${X.dividends()}${X.taxYearSection()}`;
   },
 
   invest() {
@@ -267,7 +290,8 @@ const views = {
         <label>Sparplan-Käufe als Einzahlung zählen</label>
         ${chips([['yes', 'Ja'], ['no', 'Nein']], state.settings.savingsPaidIn ? 'yes' : 'no', 'savings')}
         <p class="small mute">Wähle „Nein“, wenn das Geld für den Sparplan schon über „Cash Transfer In“ oder „Deposit“ gezählt ist, sonst würde es doppelt zählen.</p>
-        <p class="small mute">Plausibilität: Eingezahlt minus Investiert = <b>${fmtEur0(k.paidIn - k.invested)}</b>. Das sollte ungefähr dem Bargeld im Scalable-Verrechnungskonto entsprechen (zuzüglich Erträge, abzüglich Kosten). Weicht es stark ab, zählt etwas doppelt.</p></div>`;
+        <p class="small mute">Plausibilität: Eingezahlt minus Investiert = <b>${fmtEur0(k.paidIn - k.invested)}</b>. Das sollte ungefähr dem Bargeld im Scalable-Verrechnungskonto entsprechen (zuzüglich Erträge, abzüglich Kosten). Weicht es stark ab, zählt etwas doppelt.</p></div>
+      ${X.savings()}`;
   },
 
   import() {
@@ -280,12 +304,13 @@ const views = {
         result = (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${sum.shown.map((e) => `<li>${esc(e)}</li>`).join('')}${sum.more ? `<li>… und ${sum.more} weitere</li>` : ''}</ul>`) : '')
           + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
           + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige Buchung(en) bereit${r.skipped ? `, ${r.skipped} nicht ausgeführte übersprungen` : ''}.`)
-          + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren'}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
+          + (r.rows.length && state.allTxs.length ? msg('info', `Der bisherige Datensatz (${state.allTxs.length} Buchungen) wird <b>ersetzt</b>. Kurse, Klassenzuordnungen und Einstellungen bleiben erhalten.`) : '')
+          + (r.rows.length ? `<div class="actions"><button class="primary" id="commit">${state.allTxs.length ? (r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen und ersetzen' : 'Alten Datensatz ersetzen') : (r.errors.length ? 'Nur fehlerfreie Zeilen importieren' : 'Importieren')}</button><button class="ghost" id="cancel">Abbrechen</button></div>` : '');
       }
     }
     const cov = coverage();
     return `<div class="card"><b>Scalable-Export (CSV) importieren</b>
-      <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Erneuter Import erzeugt keine Duplikate.</p>
+      <p class="mute">Die Datei wird nur in deinem Browser gelesen und in IndexedDB gespeichert. Ein neuer Import ersetzt den bisherigen Datensatz; Kurse und Einstellungen bleiben.</p>
       <input type="file" id="file" accept=".csv,text/csv" hidden><button class="primary" id="pick">CSV-Datei wählen</button></div>${result}
       <h2>Schlusskurse eintragen</h2><div class="card">
         <p class="mute">Es gibt keinen Online-Abruf. Du trägst die Schlusskurse selbst ein, jeder Tag landet in der Kurshistorie, die so mit der Zeit wächst.</p>
@@ -306,7 +331,8 @@ const views = {
       <h2>Depotüberträge</h2><div class="card">
         <p class="mute">${state.allTxs.filter((t) => t.type === 'transferIn' || t.type === 'transferOut').length} Depotübertrag/-überträge (Security transfer) in den Daten. Stehen die Käufe dieser Werte schon in der Historie, würden Überträge den Bestand verdoppeln. Darum werden sie standardmäßig ignoriert.</p>
         ${chips([['ignore', 'Ignorieren'], ['include', 'Mitrechnen']], st.transfers, 'transfers')}</div>
-      <h2>Daten</h2><div class="card"><p class="mute">${state.allTxs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div>`;
+      ${X.backupCard()}
+      <h2>Daten</h2><div class="card"><p class="mute">${state.allTxs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><div class="actions"><button class="ghost" id="txopen">Buchungen ansehen</button><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div></div>`;
   },
 };
 
@@ -333,10 +359,38 @@ async function savePrices(rows) {
 }
 
 // ---------- Ereignisse ----------
+function openPos(isin) { state.sub = 'detail'; state.detail = isin; render(); scrollTo(0, 0); }
 document.addEventListener('click', async (e) => {
+  const posEl = e.target.closest('[data-pos]');
+  if (posEl && !e.target.closest('button')) return openPos(posEl.dataset.pos);
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
-  if (d.tab || d.go) { state.tab = d.tab || d.go; render(); scrollTo(0, 0); return; }
+  if (d.tab || d.go) { state.tab = d.tab || d.go; state.sub = null; render(); scrollTo(0, 0); return; }
+  if ('back' in d) { state.sub = null; state.detail = null; render(); scrollTo(0, 0); return; }
+  if (d.dim) { state.dim = d.dim; state.classOpen = false; return render(); }
+  if (d.taxyear) { state.taxYear = d.taxyear; return render(); }
+  if (d.allow) { await patchSettings({ allowance: Number(d.allow) === 2000 ? 2000 : 1000 }); return render(); }
+  if (d.txkind) { state.txf = { ...state.txf, kind: d.txkind, limit: 100 }; return render(); }
+  if (d.alltx) { state.sub = 'tx'; state.txf = { q: '', kind: 'all', year: 'all', isin: d.alltx, limit: 100 }; render(); scrollTo(0, 0); return; }
+  if (d.suggest) {
+    const key = state.dim, list = [...state.settings.dimCustom[key], d.suggest];
+    await patchSettings({ dimCustom: { ...state.settings.dimCustom, [key]: list } }); state.classOpen = true; return render();
+  }
+  if (b.id === 'txopen') { state.sub = 'tx'; state.txf = { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }; render(); scrollTo(0, 0); return; }
+  if (b.id === 'txmore') { state.txf = { ...state.txf, limit: state.txf.limit + 100 }; $('#txlist').innerHTML = X.txList(); return; }
+  if (b.id === 'txclear') { state.txf = { ...state.txf, isin: null }; return render(); }
+  if (b.id === 'backupDl') {
+    const json = JSON.stringify(buildBackup(await db.exportAll())), url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = `depot-sicherung-${todayIso()}.json`; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    state.message = { kind: 'ok', html: 'Sicherung heruntergeladen. Bewahre die Datei sicher auf, sie enthält deine Buchungen.' }; return render();
+  }
+  if (b.id === 'rpick') return $('#rfile').click();
+  if (b.id === 'rcancel') { state.backup = null; return render(); }
+  if (b.id === 'rcommit') {
+    const c = state.backup.counts; await db.replaceAll(state.backup.data); state.backup = null; await load();
+    state.message = { kind: 'ok', html: `Wiederhergestellt: ${c.transactions} Buchungen und ${c.history} Kursreihen.` }; state.tab = 'kpi'; state.sub = null; return render();
+  }
   if (d.period) { state.period = d.period; return render(); }
   if (d.mode) { state.mode = d.mode; return render(); }
   if (d.bench) { state.bench[d.bench] = !state.bench[d.bench]; return render(); }
@@ -345,11 +399,13 @@ document.addEventListener('click', async (e) => {
   if (d.savings) { state.settings = { ...state.settings, savingsPaidIn: d.savings === 'yes' }; await db.saveSettings(state.settings); await load(); return render(); }
   if (d.theme) { state.settings = { ...state.settings, theme: d.theme }; await db.saveSettings(state.settings); applyTheme(); return render(); }
   if (b.id === 'addclass') {
-    const name = $('#newclass').value.trim(), names = classNames(state.settings.customClasses);
-    if (!name) { state.classOpen = true; state.message = { kind: 'err', html: 'Bitte einen Namen für die neue Klasse eingeben.' }; return render(); }
-    if (names.some((c) => c.toLowerCase() === name.toLowerCase())) { state.classOpen = true; state.message = { kind: 'err', html: `Die Klasse „${esc(name)}“ gibt es schon.` }; return render(); }
-    state.settings = { ...state.settings, customClasses: [...state.settings.customClasses, name] };
-    await db.saveSettings(state.settings); state.classOpen = true; state.message = { kind: 'ok', html: `Klasse „${esc(name)}“ angelegt. Ordne ihr unten Positionen zu.` }; return render();
+    const isCls = state.dim === 'cls', dim = DIMENSIONS[state.dim], name = $('#newclass').value.trim();
+    const custom = isCls ? state.settings.customClasses : state.settings.dimCustom[state.dim], names = classNames(custom, dim.base);
+    state.classOpen = true;
+    if (!name) { state.message = { kind: 'err', html: 'Bitte einen Namen eingeben.' }; return render(); }
+    if (names.some((c) => c.toLowerCase() === name.toLowerCase())) { state.message = { kind: 'err', html: `„${esc(name)}“ gibt es schon.` }; return render(); }
+    await patchSettings(isCls ? { customClasses: [...custom, name] } : { dimCustom: { ...state.settings.dimCustom, [state.dim]: [...custom, name] } });
+    state.message = { kind: 'ok', html: `„${esc(name)}“ angelegt. Ordne unten Positionen zu.` }; return render();
   }
   if (d.transfers) { state.settings = { ...state.settings, transfers: d.transfers }; await db.saveSettings(state.settings); await load(); return render(); }
   if (b.id === 'pick') $('#file').click();
@@ -363,9 +419,9 @@ document.addEventListener('click', async (e) => {
     state.message = { kind: 'ok', html: `${n} Kurs(e) übernommen.` }; state.tab = 'portfolio'; render();
   } else if (b.id === 'cancel') { state.importResult = null; render(); }
   else if (b.id === 'commit') {
-    const r = await db.addTransactions(state.importResult.rows);
+    const r = await db.replaceTransactions(state.importResult.rows);
     state.importResult = null; await load();
-    state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.duplicates ? `, ${r.duplicates} bereits vorhanden` : ''}.` };
+    state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.removed ? `, der bisherige Datensatz (${r.removed} Buchungen) wurde ersetzt` : ''}.` };
     state.tab = 'kpi'; render();
   } else if (b.id === 'saveSettings') {
     const benchmarks = {}, bad = [];
@@ -389,11 +445,30 @@ document.addEventListener('change', async (e) => {
     catch { state.priceResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
     render();
   } else if (t.dataset.cls !== undefined) {
-    const map = { ...state.settings.classMap };
+    const isCls = state.dim === 'cls', map = { ...(isCls ? state.settings.classMap : state.settings.dimMaps[state.dim]) };
     if (t.value) map[t.dataset.cls] = t.value; else delete map[t.dataset.cls];
-    state.settings = { ...state.settings, classMap: map };
-    await db.saveSettings(state.settings); state.classOpen = true; render();
+    await patchSettings(isCls ? { classMap: map } : { dimMaps: { ...state.settings.dimMaps, [state.dim]: map } });
+    state.classOpen = true; if (isCls) applyTxSettings(); render();
+  } else if (t.id === 'rfile' && t.files[0]) {
+    try { state.backup = validateBackup(await t.files[0].text()); } catch { state.backup = { ok: false, errors: ['Die Datei konnte nicht gelesen werden.'] }; }
+    render();
+  } else if (t.id === 'txyear') {
+    state.txf = { ...state.txf, year: t.value, limit: 100 }; $('#txlist').innerHTML = X.txList();
+  } else if (t.id === 'goalTarget' || t.id === 'goalMonthly' || t.id === 'goalRate') {
+    const g = { ...state.settings.goal }, v = parseDe(t.value);
+    if (t.value.trim() !== '' && (v === null || !Number.isFinite(v) || v < 0 && t.id !== 'goalRate')) { state.message = { kind: 'err', html: 'Bitte eine Zahl eingeben, z. B. 250000 oder 5,5.' }; return render(); }
+    if (t.id === 'goalTarget') g.target = v ?? 0;
+    else if (t.id === 'goalMonthly') g.monthly = v;
+    else g.rate = v === null ? 0.05 : Math.max(-50, Math.min(50, v)) / 100;
+    await patchSettings({ goal: g }); render();
   }
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'txq') { state.txf = { ...state.txf, q: e.target.value, limit: 100 }; $('#txlist').innerHTML = X.txList(); }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-pos]')) { e.preventDefault(); openPos(e.target.dataset.pos); }
 });
 
 // Aufklapp-Zustand der Klassenzuordnung merken (toggle sprudelt nicht hoch, daher Capture)
