@@ -189,7 +189,8 @@ i.hl{display:inline-block;width:18px;height:12px;border-radius:3px}
 
 /* Kacheln: weiß = keine Investition, rot (wenig) bis grün (viel); feste Farben, in Hell und Dunkel gleich */
 :root{--h0:#f5f5fa;--h1:#ef6a6e;--h2:#f39a4b;--h3:#f2d04d;--h4:#9bd45f;--h5:#3fbf6b}
-svg.heat .hl0{fill:var(--h0)}svg.heat .hl1{fill:var(--h1)}svg.heat .hl2{fill:var(--h2)}svg.heat .hl3{fill:var(--h3)}svg.heat .hl4{fill:var(--h4)}svg.heat .hl5{fill:var(--h5)}
+svg.heat .hl0,svg.hlsw .hl0{fill:var(--h0)}svg.heat .hl1,svg.hlsw .hl1{fill:var(--h1)}svg.heat .hl2,svg.hlsw .hl2{fill:var(--h2)}svg.heat .hl3,svg.hlsw .hl3{fill:var(--h3)}svg.heat .hl4,svg.hlsw .hl4{fill:var(--h4)}svg.heat .hl5,svg.hlsw .hl5{fill:var(--h5)}
 i.hl0{background:var(--h0)}i.hl1{background:var(--h1)}i.hl2{background:var(--h2)}i.hl3{background:var(--h3)}i.hl4{background:var(--h4)}i.hl5{background:var(--h5)}
 table.matrix td.l0{background:var(--h0);color:#5f5f80}
 table.matrix td.l1{background:var(--h1);color:#14142a}table.matrix td.l2{background:var(--h2);color:#14142a}table.matrix td.l3{background:var(--h3);color:#14142a}table.matrix td.l4{background:var(--h4);color:#14142a}table.matrix td.l5{background:var(--h5);color:#14142a}
+svg.hlsw{display:inline-block;flex:none}
