@@ -93,9 +93,19 @@ function statusLine() {
     <button class="ghost" data-go="import">Kurse eintragen</button></div>`;
 }
 
-function noSeriesHint() {
-  return `${statusLine()}${msg('info', 'Für Zeitreihen und Kennzahlen werden Schlusskurse benötigt. Trage sie unter „Import“ ein (Einfügen oder Kurs-CSV).')}`;
+// Rendite gibt es nur aus echten Kursen. Hier steht, ab wann und welche Werte fehlen.
+function nameList(isins) {
+  const n = isins.map((i) => state.pos.find((p) => p.isin === i)?.name || state.allTxs.findLast((t) => t.isin === i)?.description || i);
+  return esc(n.slice(0, 6).join(', ') + (n.length > 6 ? ` +${n.length - 6}` : ''));
 }
+function coverageNote() {
+  const c = state.series?.coverage;
+  if (!c) return '';
+  if (!state.series.total) return msg('info', `<b>Keine Rendite ohne echte Kurse.</b> ${c.blockers.length ? `Es fehlen Kurse für: ${nameList(c.blockers)}.` : 'Es liegen noch keine Kurse vor.'} Lade unter „Import“ die Kurshistorie.`);
+  if (!c.complete) return msg('info', `Rendite erst ab ${fmtDate(c.start)}. Davor fehlen Kurse für: ${nameList(c.blockers)}.`);
+  return '';
+}
+function noSeriesHint() { return `${statusLine()}${coverageNote()}`; }
 
 // Kursabdeckung: Positionen + Benchmarks
 function coverage() {
@@ -160,7 +170,8 @@ const views = {
     }
     const top = al.items.slice().sort((a, b) => b.share - a.share)[0];
     return `${statusLine()}
-      ${w ? chips(S.PERIODS, state.period, 'period', true) : msg('info', 'Für Rendite, Volatilität und Benchmark-Vergleich werden Kurse benötigt (Tab „Import“ → Kurshistorie).')}
+      ${w ? chips(S.PERIODS, state.period, 'period', true) : ''}
+      ${coverageNote()}
       ${w?.r.short ? msg('info', `Zeitraum reicht weiter zurück als die Daten – gezeigt ab ${fmtDate(w.r.from)}.`) : ''}
       <section class="hero"><small>${t.value !== null ? 'Portfoliowert' : 'Einstandswert (ohne Kurse)'}</small>
         <div class="hero-num">${fmtEur0(t.value !== null ? t.value : t.cost)}</div>
@@ -211,6 +222,7 @@ const views = {
     return `${statusLine()}
       ${chips([['perf', 'Performance'], ['value', 'Portfoliowert']], state.mode, 'mode')}
       ${chips(S.PERIODS, state.period, 'period', true)}${benchChips()}
+      ${coverageNote()}
       ${r.short ? msg('info', `Zeitraum reicht weiter zurück als die Daten – gezeigt ab ${fmtDate(r.from)}.`) : ''}
       <section class="hero"><small>${perf ? `Rendite ${label}` : 'Portfoliowert'}</small>
         <div class="hero-num ${perf ? cls(st.pct) : ''}">${perf ? fmtPct(st.pct) : fmtEur0(st.valueEnd)}</div>

@@ -61,30 +61,26 @@ export function twrIndex(values, flows, incomes) {
   return { index, rets };
 }
 
-export function buildSeries(txs, history = {}, quotes = {}) {
+// Zeitreihe aus ECHTEN Kursen (Kurshistorie). Es gibt keine Näherung über Handelskurse: Ein Tag zählt nur, wenn für ALLE an
+// diesem Tag gehaltenen Positionen ein Kurs (am Tag oder davor) vorliegt. Gültig ist der lückenlose Abschnitt bis heute;
+// davor und bei zu wenig Daten gibt es keine Rendite. coverage nennt Start und die Positionen, denen davor Kurse fehlen.
+export function buildSeries(txs, history = {}) {
   const KINDS = ['buy', 'sell', 'distribution', 'dividend', 'transferIn', 'transferOut'];
   const ev = txs.filter((t) => t.isin && KINDS.includes(t.type))
     .sort((a, b) => (a.date + a.time + a.key).localeCompare(b.date + b.time + b.key));
-  if (!ev.length) return { dates: [], total: null, byIsin: {}, isins: [] };
+  const none = (blockers = []) => ({ dates: [], total: null, byIsin: {}, isins: [], coverage: { start: null, blockers, complete: false } });
+  if (!ev.length) return none();
   const isins = [...new Set(ev.map((t) => t.isin))];
-  const first = ev[0].date, pricers = {}, dateSet = new Set(ev.map((t) => t.date));
+  const first = ev[0].date, pts = {}, dateSet = new Set(ev.map((t) => t.date));
   for (const isin of isins) {
-    const pts = (history[isin]?.points ?? []).slice();
-    const q = quotes[isin];
-    if (q) { const qd = fromMs(q.ts); if (!pts.length || qd > pts.at(-1)[0]) pts.push([qd, q.price]); }
-    const txp = ev.filter((t) => t.isin === isin && t.price > 0 && (t.type === 'buy' || t.type === 'sell')).map((t) => [t.date, t.price]);
-    for (const p of pts) if (p[0] >= first) dateSet.add(p[0]);
-    pricers[isin] = (d) => {
-      let i = lastOnOrBefore(pts, d, (p) => p[0]);
-      if (i >= 0) return pts[i][1];
-      i = lastOnOrBefore(txp, d, (p) => p[0]);
-      return i >= 0 ? txp[i][1] : null;
-    };
+    pts[isin] = history[isin]?.points ?? [];
+    for (const p of pts[isin]) if (p[0] >= first) dateSet.add(p[0]);
   }
+  const price = (isin, d) => { const i = lastOnOrBefore(pts[isin], d, (p) => p[0]); return i >= 0 ? pts[isin][i][1] : null; };
   const dates = [...dateSet].sort();
   const mk = () => ({ value: [], flow: [], income: [] });
   const byIsin = Object.fromEntries(isins.map((i) => [i, mk()]));
-  const total = mk(), sh = Object.fromEntries(isins.map((i) => [i, 0]));
+  const total = mk(), sh = Object.fromEntries(isins.map((i) => [i, 0])), lacking = [];
   let e = 0;
   for (const d of dates) {
     const fl = {}, inc = {};
@@ -93,25 +89,31 @@ export function buildSeries(txs, history = {}, quotes = {}) {
       if (t.type === 'buy') { sh[t.isin] += t.shares; fl[t.isin] = (fl[t.isin] ?? 0) + (-t.amount + t.fee); }
       else if (t.type === 'sell') { sh[t.isin] -= t.shares; fl[t.isin] = (fl[t.isin] ?? 0) - (t.amount - t.fee); }
       else if (t.type === 'transferIn' || t.type === 'transferOut') {
-        // Depotübertrag = Zahlungsstrom in Höhe des Wertes (Zeilenkurs, sonst Marktkurs des Tages)
-        const v = t.shares * (t.price > 0 ? t.price : pricers[t.isin](t.date) ?? 0);
+        // Depotübertrag/Kapitalmaßnahme = Zahlungsstrom in Höhe des Wertes (Zeilenkurs, sonst echter Kurs des Tages)
+        const v = t.shares * (t.price > 0 ? t.price : price(t.isin, t.date) ?? 0);
         if (t.type === 'transferIn') { sh[t.isin] += t.shares; fl[t.isin] = (fl[t.isin] ?? 0) + v; }
         else { sh[t.isin] -= t.shares; fl[t.isin] = (fl[t.isin] ?? 0) - v; }
       } else inc[t.isin] = (inc[t.isin] ?? 0) + t.amount;
       sh[t.isin] = round8(sh[t.isin]);
     }
-    let tv = 0, tf = 0, ti = 0;
+    let tv = 0, tf = 0, ti = 0; const miss = [];
     for (const isin of isins) {
-      const held = Math.max(sh[isin], 0);
-      const value = held > 1e-9 ? held * (pricers[isin](d) ?? 0) : 0;
-      const s = byIsin[isin];
+      const held = Math.max(sh[isin], 0), px = held > 1e-9 ? price(isin, d) : 0;
+      if (held > 1e-9 && px === null) miss.push(isin);
+      const value = held > 1e-9 ? held * (px ?? 0) : 0, s = byIsin[isin];
       s.value.push(value); s.flow.push(fl[isin] ?? 0); s.income.push(inc[isin] ?? 0);
       tv += value; tf += fl[isin] ?? 0; ti += inc[isin] ?? 0;
     }
-    total.value.push(tv); total.flow.push(tf); total.income.push(ti);
+    total.value.push(tv); total.flow.push(tf); total.income.push(ti); lacking.push(miss);
   }
+  let lastBad = -1;
+  lacking.forEach((m, i) => { if (m.length) lastBad = i; });
+  const cut = lastBad + 1, blockers = lastBad >= 0 ? lacking[lastBad] : [];
+  if (dates.length - cut < 2) return none(blockers);          // weniger als zwei echte Tage: keine Rendite
+  const trimmed = dates.slice(cut), cutAll = (s) => { s.value = s.value.slice(cut); s.flow = s.flow.slice(cut); s.income = s.income.slice(cut); return s; };
+  cutAll(total); isins.forEach((i) => cutAll(byIsin[i]));
   for (const s of [total, ...Object.values(byIsin)]) Object.assign(s, twrIndex(s.value, s.flow, s.income));
-  return { dates, total, byIsin, isins };
+  return { dates: trimmed, total, byIsin, isins, coverage: { start: trimmed[0], blockers, complete: cut === 0 } };
 }
 
 export function periodStats(s, start, end) {
