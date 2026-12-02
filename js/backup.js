@@ -1,13 +1,12 @@
 // Sicherung und Wiederherstellung (alles lokal als JSON-Datei). Reine Funktionen.
 import { DEFAULT_BENCHMARKS, ISIN_RE } from './history.js';
-import { checkBriefing } from './briefing.js';
 
 export const BACKUP_VERSION = 1;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-export function buildBackup({ transactions, history, settings, briefings = [] }, now = new Date()) {
+export function buildBackup({ transactions, history, settings }, now = new Date()) {
   const { id, ...rest } = settings;
-  return { app: 'depot', version: BACKUP_VERSION, exportedAt: now.toISOString(), transactions, history: history.map(({ id, points, lastDate }) => ({ id, points, lastDate })), settings: rest, briefings };
+  return { app: 'depot', version: BACKUP_VERSION, exportedAt: now.toISOString(), transactions, history: history.map(({ id, points, lastDate }) => ({ id, points, lastDate })), settings: rest };
 }
 
 // Einstellungen aus Datei oder Datenbank bereinigen: unbekannte Felder fallen weg, ungültige Werte werden durch Standards ersetzt.
@@ -57,9 +56,7 @@ export function validateBackup(text) {
     if (!Array.isArray(h.points) || !h.points.every((p) => Array.isArray(p) && DATE.test(p[0]) && Number.isFinite(p[1]) && p[1] > 0)) return bad(`„${h.id}“ enthält ungültige Kurse.`);
     hist.push({ id: h.id, points: h.points, lastDate: h.points.at(-1)?.[0] ?? null });
   });
-  const briefs = [];
-  (Array.isArray(j.briefings) ? j.briefings : []).forEach((b, i) => { const r = checkBriefing(b, null); if (r.ok) briefs.push(r.data); else errors.push(`Briefing ${i + 1}: ${r.errors[0]}`); });
   if (errors.length) return fail(...errors.slice(0, 10), ...(errors.length > 10 ? [`… und ${errors.length - 10} weitere Fehler.`] : []));
-  return { ok: true, errors: [], data: { transactions: txs, history: hist, settings: sanitizeSettings(j.settings), briefings: briefs },
-    counts: { transactions: txs.length, history: hist.length, points: hist.reduce((s, h) => s + h.points.length, 0), briefings: briefs.length }, exportedAt: j.exportedAt ?? null };
+  return { ok: true, errors: [], data: { transactions: txs, history: hist, settings: sanitizeSettings(j.settings) },
+    counts: { transactions: txs.length, history: hist.length, points: hist.reduce((s, h) => s + h.points.length, 0) }, exportedAt: j.exportedAt ?? null };
 }

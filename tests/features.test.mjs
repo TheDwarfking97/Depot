@@ -115,7 +115,7 @@ test('Sicherung: Roundtrip, Einstellungen bereinigen, verständliche Fehler', ()
   const file = JSON.stringify(buildBackup(data, new Date('2026-12-02T10:00:00Z')));
   assert.ok(!file.includes('"id":"main"'));
   const r = validateBackup(file);
-  assert.ok(r.ok); assert.deepEqual(r.counts, { transactions: 1, history: 1, points: 1, briefings: 0 });
+  assert.ok(r.ok); assert.deepEqual(r.counts, { transactions: 1, history: 1, points: 1 });
   assert.equal(r.data.settings.theme, 'dark'); assert.equal(r.data.settings.savingsPaidIn, false); assert.equal(r.data.settings.benchmarks.dax, 'DE0005933931');
   assert.ok(!('apiKey' in r.data.settings));
   assert.match(validateBackup('kein json').errors[0], /keine gültige JSON/);
@@ -124,58 +124,4 @@ test('Sicherung: Roundtrip, Einstellungen bereinigen, verständliche Fehler', ()
   const bad = validateBackup(JSON.stringify({ app: 'depot', version: 1, transactions: [{ key: 'a', date: '2026-13', type: 'x', amount: 1 }, { key: 'a', date: '2026-01-01', type: 'x', amount: 'b' }], history: [{ id: 'A', points: [['2026-01-01', -1]] }] }));
   assert.ok(!bad.ok); assert.ok(bad.errors.some((e) => /Buchung 1: ungültiges Datum/.test(e))); assert.ok(bad.errors.some((e) => /Kursreihe 1/.test(e)));
   assert.deepEqual(sanitizeSettings({ goal: { target: 'x' } }).goal, { target: 0, rate: 0.05, monthly: null });
-});
-
-import { validateBriefing, checkBriefing, mergeBriefings, positionsListText, isStale } from '../js/briefing.js';
-import { readFileSync } from 'node:fs';
-const sample = readFileSync(new URL('../beispieldaten/beispiel_briefing.json', import.meta.url), 'utf8');
-
-test('Briefing: Beispieldatei ist gültig und wird aufbereitet', () => {
-  const r = validateBriefing(sample, '2026-12-05');
-  assert.ok(r.ok, r.errors.join('|'));
-  assert.deepEqual(r.counts, { holdings: 2, items: 1, calendar: 2, decisions: 1 });
-  assert.equal(r.data.id, '2026-12-05'); assert.equal(r.data.calendar[1].isin, '');
-  assert.equal(r.data.decisions[0].source, 'https://example.org/zinsentscheid');
-});
-
-test('Briefing: verständliche Fehler statt stillschweigendem Verwerfen', () => {
-  assert.match(validateBriefing('kein json').errors[0], /keine gültige JSON/);
-  assert.match(validateBriefing('{"a":1}').errors[0], /Kennung „depot-briefing“/);
-  assert.match(validateBriefing('{"app":"depot-briefing","version":9}').errors[0], /neueren Version/);
-  const j = JSON.parse(sample);
-  const bad = (f) => { const c = structuredClone(j); f(c); return checkBriefing(c, '2026-12-05'); };
-  assert.ok(bad((c) => { c.decisions[0].source = 'javascript:alert(1)'; }).errors.some((e) => /Link.*ungültig/.test(e)));
-  assert.ok(bad((c) => { c.holdings[0].items[0].source = 'ftp://x.example'; }).errors.some((e) => /Link/.test(e)));
-  assert.ok(bad((c) => { c.created = '2026-13-40'; }).errors.some((e) => /Erstellungsdatum/.test(e)));
-  assert.ok(bad((c) => { c.created = '2027-01-30'; }).errors.some((e) => /in der Zukunft/.test(e)));
-  assert.ok(bad((c) => { c.holdings[0].isin = 'XYZ'; }).errors.some((e) => /Wert 1.*keine gültige ISIN/.test(e)));
-  assert.ok(bad((c) => { c.calendar[0].isin = 'kaputt'; }).errors.some((e) => /Termin 1/.test(e)));
-  assert.ok(bad((c) => { c.calendar[0].date = '2026-02-30'; }).errors.some((e) => /Termin 1: ungültiges Datum/.test(e)));
-  assert.ok(bad((c) => { c.holdings[0].items[0].headline = 'x'.repeat(300); }).errors.some((e) => /zu lang/.test(e)));
-  assert.ok(bad((c) => { c.decisions = 'nein'; }).errors.some((e) => /muss eine Liste sein/.test(e)));
-  assert.ok(bad((c) => { c.market = {}; c.decisions = []; c.calendar = []; c.holdings = []; }).errors.some((e) => /keine Inhalte/.test(e)));
-  assert.ok(bad((c) => { c.decisions = Array(14).fill({ date: 'x', title: 'a' }); }).errors.at(-1).includes('weitere Fehler'));
-});
-
-test('Briefing: Texte bleiben Daten (kein HTML-Umbau), Sortierung, Alter, Positionsliste', () => {
-  const j = JSON.parse(sample); j.holdings[0].name = '<img src=x onerror=alert(1)>';
-  assert.equal(checkBriefing(j, '2026-12-05').data.holdings[0].name, '<img src=x onerror=alert(1)>');   // unverändert, Anzeige maskiert
-  const mk = (d) => ({ id: d, created: d });
-  const m = mergeBriefings([mk('2026-11-21'), mk('2026-11-28')], mk('2026-12-05'), 2);
-  assert.deepEqual(m.kept.map((b) => b.id), ['2026-12-05', '2026-11-28']); assert.deepEqual(m.dropped.map((b) => b.id), ['2026-11-21']);
-  assert.deepEqual(mergeBriefings([mk('2026-12-05')], mk('2026-12-05')).kept.length, 1);          // gleicher Tag ersetzt
-  assert.equal(isStale(mk('2026-11-20'), '2026-12-05'), true); assert.equal(isStale(mk('2026-11-30'), '2026-12-05'), false);
-  const txt = positionsListText([{ isin: 'B', name: 'Zeta', shares: 1 }, { isin: 'A', name: 'Alpha', shares: 2 }, { isin: 'C', name: 'Alt', shares: 0 }]);
-  assert.equal(txt, 'Aktuelle Positionen (ISIN;Name):\nA;Alpha\nB;Zeta');
-});
-
-test('Sicherung enthält Briefings, prüft sie und akzeptiert alte Sicherungen ohne Briefings', () => {
-  const b = checkBriefing(JSON.parse(sample), '2026-12-05').data;
-  const data = { transactions: [], history: [], settings: { id: 'main' }, briefings: [b] };
-  const r = validateBackup(JSON.stringify(buildBackup(data)));
-  assert.ok(r.ok, r.errors.join('|')); assert.equal(r.counts.briefings, 1); assert.equal(r.data.briefings[0].id, '2026-12-05');
-  const old = JSON.parse(JSON.stringify(buildBackup(data))); delete old.briefings;
-  assert.equal(validateBackup(JSON.stringify(old)).counts.briefings, 0);
-  const broken = JSON.parse(JSON.stringify(buildBackup(data))); broken.briefings[0].decisions[0].source = 'javascript:x';
-  const bad = validateBackup(JSON.stringify(broken)); assert.ok(!bad.ok); assert.match(bad.errors[0], /Briefing 1:.*Link/);
 });

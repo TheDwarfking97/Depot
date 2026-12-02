@@ -5,7 +5,6 @@ import * as S from './series.js';
 import * as R from './reports.js';
 import { lineChart } from './charts.js';
 import { weights, concentration, DIMENSIONS } from './weights.js';
-import { isStale, STALE_DAYS } from './briefing.js';
 import { fmtEur, fmtEur0, fmtNum, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -187,56 +186,5 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
       ${all.length > 10 ? '<p class="small mute">Gezeigt: die 5 größten Gewinner und Verlierer.</p>' : ''}`;
   }
 
-  // ---------- News (Wochenbriefing aus Datei) ----------
-  const link = (url) => (url ? ` <a class="src" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Quelle</a>` : '');
-  // Wochenbewegung aus echten Kursen (nur wenn eine Zeitreihe existiert); Kurs-TWR der Position über die letzten 7 Tage.
-  function weekMove(isin) {
-    const s = state.series;
-    if (!s?.total || !s.byIsin?.[isin]) return null;
-    const r = S.periodRange(s.dates, '1W'), x = s.byIsin[isin];
-    if (!(x.value[r.end] > 0) && !(x.value[r.start] > 0)) return null;
-    return { pct: S.periodStats(x, r.start, r.end).pct, to: r.to };
-  }
-  function newsIntro() {
-    return `<div class="card"><b>Wochenbriefing</b>
-      <p class="mute">Die App ruft selbst keine Nachrichten ab. Stattdessen lässt du dir von Claude ein Briefing erstellen und lädst die Datei hier. Es enthält den Marktüberblick, marktbewegende Entscheidungen, die Termine der nächsten Woche und Meldungen zu deinen Positionen.</p>
-      <ol class="small mute"><li>„Positionsliste kopieren“ tippen und im Chat einfügen mit der Bitte um ein Wochenbriefing.</li><li>Die erhaltene Datei hier mit „Briefing laden“ auswählen.</li></ol></div>`;
-  }
-  function news() {
-    const list = state.briefings, p = state.briefPreview, today = todayIso();
-    const tools = `<div class="actions"><input type="file" id="bfile" accept=".json,application/json" hidden><button class="primary" id="bpick">Briefing laden</button><button class="ghost" id="bcopy">Positionsliste kopieren</button></div>`;
-    let preview = '';
-    if (p) {
-      preview = p.ok
-        ? msg('info', `Briefing vom <b>${esc(fmtDate(p.data.created))}</b>: ${p.counts.holdings} Werte mit ${p.counts.items} Meldungen, ${p.counts.calendar} Termine, ${p.counts.decisions} Entscheidungen.${list.some((b) => b.id === p.data.id) ? ' Das Briefing vom selben Tag wird ersetzt.' : ''}`) + `<div class="actions"><button class="primary" id="bcommit">Übernehmen</button><button class="ghost" id="bcancel">Abbrechen</button></div>`
-        : msg('err', `<b>Briefing nicht möglich</b><ul>${p.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`);
-    }
-    if (!list.length) return `${newsIntro()}${tools}${preview}`;
-    const b = list.find((x) => x.id === state.briefId) ?? list[0], open = new Map(state.pos.filter((q) => q.shares > 0).map((q) => [q.isin, q.name]));
-    const nameFor = (isin, fallback) => open.get(isin) || state.pos.find((q) => q.isin === isin)?.name || fallback || '';
-    const range = (r) => (r?.from && r?.to ? `${fmtDate(r.from)} bis ${fmtDate(r.to)}` : '');
-    const covered = new Set(b.holdings.map((h) => h.isin)), missing = [...open].filter(([isin]) => !covered.has(isin)).map(([, n]) => n);
-    const cal = [...b.calendar].sort((a, c) => a.date.localeCompare(c.date));
-    return `${preview}${isStale(b, today) ? msg('info', `Dieses Briefing ist älter als ${STALE_DAYS} Tage. Bitte ein neues erstellen lassen.`) : ''}
-      <section class="hero"><small>Wochenbriefing</small><div class="hero-num">${esc(fmtDate(b.created))}</div>
-        <div class="hero-sub mute">${[b.period && `Rückblick ${range(b.period)}`, b.next && `Ausblick ${range(b.next)}`].filter(Boolean).map(esc).join(' · ')}</div></section>
-      ${list.length > 1 ? chips(list.map((x) => [x.id, fmtDate(x.created)]), b.id, 'brief') : ''}
-      ${tools}
-      ${b.market.summary || b.market.indices.length ? `<h2>Marktüberblick</h2><div class="card">${b.market.summary ? `<p class="prose">${esc(b.market.summary)}</p>` : ''}
-        ${b.market.indices.map((i) => `<div class="entry"><div><b>${esc(i.name)}</b><div class="small mute">${esc(i.note)}</div></div></div>`).join('')}</div>` : ''}
-      ${b.decisions.length ? `<h2>Marktbewegende Entscheidungen</h2>${b.decisions.map((d) => `<div class="card"><div class="small mute">${esc(fmtDate(d.date))}</div><b>${esc(d.title)}</b>${d.why ? `<p class="prose">${esc(d.why)}</p>` : ''}${d.source ? `<div class="small">${link(d.source).trim()}</div>` : ''}</div>`).join('')}` : ''}
-      ${cal.length ? `<h2>Termine nächste Woche</h2><div class="card">${cal.map((c) => { const nm = nameFor(c.isin, c.name), mine = c.isin && open.has(c.isin);
-        return `<div class="entry"><div><div class="small mute">${esc(fmtDate(c.date))}${mine ? ' · deine Position' : ''}</div><b>${esc(c.title)}</b>${nm ? ` <span class="mute">${esc(nm)}</span>` : ''}${c.note ? `<div class="small mute">${esc(c.note)}</div>` : ''}</div></div>`; }).join('')}</div>` : ''}
-      ${b.holdings.length ? `<h2>Rückblick je Wert</h2>${b.holdings.map((h) => {
-        const mv = weekMove(h.isin), known = state.pos.some((q) => q.isin === h.isin);
-        const inner = `<div class="top"><span class="name">${esc(nameFor(h.isin, h.name))}</span><span class="pct ${mv ? cls(mv.pct) : ''}">${mv ? fmtPct(mv.pct) : ''}</span></div>
-          <div class="small mute">${mv ? `Kurs letzte 7 Tage, Stand ${esc(fmtDate(mv.to))}` : 'Keine Kursbewegung (Kurse fehlen)'}</div>
-          ${h.items.map((it) => `<div class="news-item"><b>${esc(it.headline)}</b>${it.date ? ` <span class="small mute">${esc(fmtDate(it.date))}</span>` : ''}${it.summary ? `<p class="prose">${esc(it.summary)}</p>` : ''}${it.source ? `<div class="small">${link(it.source).trim()}</div>` : ''}</div>`).join('') || '<p class="small mute">Keine Meldungen in dieser Woche.</p>'}`;
-        return known ? tapRow(h.isin, inner, 'rank newsrow') : `<div class="card rank newsrow">${inner}</div>`;
-      }).join('')}${missing.length ? `<p class="small mute">Nicht im Briefing: ${esc(missing.join(', '))}</p>` : ''}` : ''}
-      <p class="small mute">${esc(b.disclaimer || 'Keine Anlageberatung. Inhalte stammen aus einer Websuche, bitte Quellen prüfen.')}</p>
-      <div class="actions"><button class="ghost danger" data-bdel="${esc(b.id)}">Dieses Briefing löschen</button></div>`;
-  }
-
-  return { news, detail, txView, txList, backupCard, dividends, taxYearSection, savings, goal, riskCards, concentrationCards, contribution, tapRow };
+  return { detail, txView, txList, backupCard, dividends, taxYearSection, savings, goal, riskCards, concentrationCards, contribution, tapRow };
 }
