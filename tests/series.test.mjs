@@ -127,11 +127,30 @@ test('Investiert zieht Verkäufe und Eingezahlt Auszahlungen ab', () => {
   assert.equal(k.invested, 301 - 49); assert.equal(k.paidIn, 601 - 40);
   assert.equal(R.investMatrix(t2, 'invested', '2026-06-15').rows[0].cells[4], -49);
 });
-test('Beispieldatei durchläuft die Pipeline ohne Kurse', () => {
+test('Ohne Kurshistorie gibt es keine Zeitreihe und damit keine Rendite', () => {
   const rows = parseExport(readFileSync(new URL('../beispieldaten/beispiel_export.csv', import.meta.url), 'utf8')).rows;
-  const s = S.buildSeries(rows, {}, {});
-  assert.ok(s.dates.length >= 1);
+  const s = S.buildSeries(rows, {});
+  assert.equal(s.total, null); assert.deepEqual(s.dates, []);
+  assert.ok(s.coverage.blockers.includes('US67066G1040'));       // gehaltene Position ohne Kurse
+  assert.equal(S.buildSeries([], {}).total, null);
 });
+test('Teilweise Kursdaten: Rendite erst ab dem lückenlosen Abschnitt, Blocker werden genannt', () => {
+  const t = [tx({ date: '2026-01-01', isin: 'A', type: 'buy', shares: 10, price: 10, amount: -100 }), tx({ date: '2026-01-01', isin: 'B', type: 'buy', shares: 10, price: 10, amount: -100 })];
+  const hA = { points: [['2026-01-01', 10], ['2026-01-02', 11], ['2026-01-03', 12], ['2026-01-04', 12]] }, hB = { points: [['2026-01-03', 10], ['2026-01-04', 11]] };
+  const s = S.buildSeries(t, { A: hA, B: hB });
+  assert.deepEqual(s.dates, ['2026-01-03', '2026-01-04']);                // erst ab dem ersten Kurs von B
+  assert.equal(s.coverage.complete, false); assert.equal(s.coverage.start, '2026-01-03'); assert.deepEqual(s.coverage.blockers, ['B']);
+  near(s.total.value[0], 10 * 12 + 10 * 10);
+  // B hat gar keine Kurse und wird gehalten: keine Rendite
+  const none = S.buildSeries(t, { A: hA });
+  assert.equal(none.total, null); assert.deepEqual(none.coverage.blockers, ['B']);
+  // B wurde verkauft, bevor A-Kurse beginnen: blockiert nur die Zeit davor, nicht danach
+  const t2 = [...t, tx({ date: '2026-01-02', isin: 'B', type: 'sell', shares: 10, price: 10, amount: 100 })];
+  const s2 = S.buildSeries(t2, { A: hA });
+  assert.equal(s2.coverage.start, '2026-01-02'); assert.equal(s2.dates[0], '2026-01-02');
+  assert.equal(S.buildSeries(t, { A: { points: [['2026-01-04', 12]] }, B: { points: [['2026-01-04', 11]] } }).total, null); // nur ein Tag
+});
+
 
 import { guessClass, weights, classNames } from '../js/weights.js';
 test('Assetklassen: grobe Einordnung aus dem Namen', () => {
