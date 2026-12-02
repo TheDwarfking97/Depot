@@ -6,7 +6,7 @@ export function positions(txs, quotes = {}) {
   const map = new Map();
   for (const t of sortTx(txs)) {
     if (!t.isin || (t.type !== 'buy' && t.type !== 'sell' && t.type !== 'distribution' && t.type !== 'dividend' && t.type !== 'transferIn' && t.type !== 'transferOut')) continue;
-    const p = map.get(t.isin) ?? { isin: t.isin, name: t.description, shares: 0, cost: 0, bought: 0, boughtShares: 0, realized: 0, distributions: 0, warning: null };
+    const p = map.get(t.isin) ?? { isin: t.isin, name: t.description, shares: 0, cost: 0, bought: 0, boughtShares: 0, realized: 0, realizedYears: {}, distributions: 0, warning: null };
     if (t.description) p.name = t.description;
     if (t.type === 'buy') {
       const c = -t.amount + t.fee;
@@ -17,7 +17,8 @@ export function positions(txs, quotes = {}) {
       const matched = Math.min(t.shares, Math.max(p.shares, 0));
       const removed = avg * matched;
       // Nur der Teil mit bekanntem Einstand zählt als realisiert (sonst wären die Erlöse fälschlich reiner Gewinn).
-      p.realized += (t.amount - t.fee) * (matched / t.shares) - removed;
+      const gain = (t.amount - t.fee) * (matched / t.shares) - removed;
+      p.realized += gain; p.realizedYears[t.date.slice(0, 4)] = (p.realizedYears[t.date.slice(0, 4)] ?? 0) + gain;
       p.shares -= t.shares; p.cost -= removed;
     } else if (t.type === 'transferIn') {
       const c = t.price > 0 ? t.shares * t.price : 0;

@@ -191,3 +191,46 @@ export function xirrFromTxs(txs, endValue, endDate) {
   if (endValue > 0) cfs.push({ date: endDate, amount: endValue });
   return xirr(cfs);
 }
+
+// Aktueller Abstand zum bisherigen Hoch (≤ 0).
+export function currentDrawdown(values) {
+  if (values.length < 2) return null;
+  const peak = Math.max(...values);
+  return peak > 0 ? values.at(-1) / peak - 1 : null;
+}
+
+// Kalendermonats-Renditen aus dem Index: Monatsende gegen Vormonatsende (erster Monat ab erstem Wert).
+export function monthlyReturns(dates, index) {
+  const last = new Map();
+  dates.forEach((d, i) => last.set(d.slice(0, 7), i));
+  const out = []; let prev = 0;
+  for (const [ym, i] of last) { if (i > prev) out.push({ ym, ret: index[i] / index[prev] - 1 }); prev = i; }
+  return out;
+}
+
+// Beta und Korrelation der Portfolio-Tagesrenditen zu einer Benchmark (Kurspunkte). null bei < 20 gemeinsamen Tagen.
+export function betaCorr(dates, rets, points, start, end) {
+  if (!points?.length) return null;
+  const xs = [], ys = [];
+  for (let i = start + 1; i <= end; i++) {
+    const a = lastOnOrBefore(points, dates[i - 1], (p) => p[0]), b = lastOnOrBefore(points, dates[i], (p) => p[0]);
+    if (rets[i] === null || a < 0 || b < 0 || a === b || daysBetween(dates[i - 1], dates[i]) > 5) continue;
+    xs.push(points[b][1] / points[a][1] - 1); ys.push(rets[i]);
+  }
+  if (xs.length < 20) return null;
+  const mean = (v) => v.reduce((s, x) => s + x, 0) / v.length, mx = mean(xs), my = mean(ys);
+  let cov = 0, vx = 0, vy = 0;
+  for (let i = 0; i < xs.length; i++) { cov += (xs[i] - mx) * (ys[i] - my); vx += (xs[i] - mx) ** 2; vy += (ys[i] - my) ** 2; }
+  return vx > 0 && vy > 0 ? { beta: cov / vx, corr: cov / Math.sqrt(vx * vy), n: xs.length } : null;
+}
+
+// Beitrag der Positionen zum Gesamtgewinn im Zeitraum (in €, absteigend).
+export function contributions(series, start, end) {
+  const total = periodStats(series.total, start, end).gain;
+  return series.isins.map((isin) => {
+    const x = series.byIsin[isin];
+    if (!(x.value[end] > 0) && !(x.value[start] > 0) && !x.flow.slice(start + 1, end + 1).some((f) => f !== 0)) return null;
+    const gain = periodStats(x, start, end).gain;
+    return { isin, gain, share: total !== 0 ? gain / total : null };
+  }).filter(Boolean).sort((a, b) => b.gain - a.gain);
+}

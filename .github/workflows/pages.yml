@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/depot.test.mjs tests/series.test.mjs
+      - run: node --test tests/depot.test.mjs tests/series.test.mjs tests/features.test.mjs
       - run: python3 -m unittest tests/test_kurse_laden.py
   deploy:
     needs: test

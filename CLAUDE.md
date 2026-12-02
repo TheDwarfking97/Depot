@@ -37,7 +37,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Entwicklung
 
 - Kein Build-Schritt: statische Dateien, ES-Module, kein Framework. Lokal starten z. B. mit `python3 -m http.server` im Repo-Root (Service Worker/IndexedDB brauchen `http://localhost` oder HTTPS, nicht `file://`).
-- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs` und `python3 -m unittest tests/test_kurse_laden.py`.
+- Tests: `node --test tests/depot.test.mjs tests/series.test.mjs tests/features.test.mjs` und `python3 -m unittest tests/test_kurse_laden.py`.
 - Veröffentlichung: `.github/workflows/pages.yml` stellt nur die statischen App-Dateien auf GitHub Pages (Push auf `main`). Neue App-Dateien/-Ordner dort im `cp`-Schritt ergänzen. Der Host liefert nur Code aus, nie Depotdaten.
 - Service Worker (`sw.js`) arbeitet „Netzwerk zuerst“ (nur eigene Dateien), der Cache dient nur offline. Neue Dateien trotzdem in `FILES` eintragen, sonst fehlen sie offline. Bei jeder Änderung `CACHE` hochzählen.
 - Keine Inline-Styles/-Skripte: die CSP erlaubt nur eigene Dateien.
@@ -57,6 +57,14 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - Sechs Tabs: Kennzahlen, Portfolio, Gewichtung, Erträge, Investiert, Import. Modernes, ruhiges Design mit Farb-Token in `styles.css`; Dark Mode folgt dem System oder dem Schalter „Darstellung“ im Import (Einstellung `theme`). Nur die Wahl hell/dunkel wird zusätzlich in `localStorage` (`depot-theme`, gelesen von `js/theme.js`) gespiegelt, damit nichts aufblitzt – keine Depotdaten.
 - **Diagramme** (`js/charts.js`, reines SVG): Kategorienfarben fest nach Slot (Portfolio 1 blau, FTSE 2 orange, S&P 3 aqua, DAX 4 gelb; Klassen Slot 1–6), Hell/Dunkel getrennt gestuft und mit dem Validator der Skill-Palette geprüft. Linie 2 px, Marker r=4 mit Ring, solide Haarlinien, Balken ≤ 24 px mit runder Kappe, Vorjahr grau. Werte per Berührung/Hover/Pfeiltasten in der Anzeige über dem Diagramm („Readout“ mit Linien-Schlüsseln). Kein Kreis-/Donut-Diagramm: Teile eines Ganzen als segmentierter Balken (Klassen) und gerankte Balken (Positionen). Text trägt nie die Serienfarbe. Neue Diagramme gegen die Regeln der Skill `dataviz` prüfen.
 - **Gewichtung:** Basis Marktwert, wenn alle offenen Positionen einen Kurs haben, sonst Einstandswert (nie gemischt). Assetklassen werden grob aus dem Namen geschätzt (`guessClass`: Aktie, ETF, Derivat), pro Position änderbar, eigene Klassen möglich (Einstellungen `classMap`, `customClasses`); die ersten sechs Klassen haben eigene Farben, weitere sind grau. Cash ist nicht enthalten.
+
+## Weitere Funktionen
+
+- **Positionsdetail** (Tippen auf eine Position in Portfolio, Gewichtung, Dividenden, Sparplan): Wert, Ø Kaufkurs, Einstand, Realisiert, Auszahlungen, Yield on Cost, Verlauf, Buchungen. **Buchungsliste** (Import → Buchungen ansehen) mit Suche, Typ- und Jahresfilter.
+- **Sicherung/Wiederherstellung** (`js/backup.js`, Import-Tab): JSON-Datei mit Buchungen, Kursen und Einstellungen (ohne Altlasten wie API-Schlüssel), Version 1. Wiederherstellen ersetzt alles in einer Transaktion und prüft die Datei vorher mit verständlichen Fehlern. Grund: Daten liegen nur im Browser.
+- **Dividenden/Steuer** (`js/reports.js`, Tab Erträge): `amount` einer Auszahlung ist **netto**, `tax` die einbehaltene Steuer (positiv; negativ = Rückbuchung), Brutto = `amount + tax` (am echten Export verifiziert: Steuer/Betrag ≈ 17,7 % bei US-Werten = 15 % Quellensteuer auf brutto). Yield on Cost, Wachstum, Steuerquote, Kalender (Schätzung nach den gleichen Monaten des Vorjahres) und „Steuerjahr (grobe Übersicht)“ mit Sparer-Pauschbetrag 1.000/2.000 €: **keine Steuerberechnung**, ohne Teilfreistellung, Verlustverrechnung, Vorabpauschale. Realisierte Gewinne nach Durchschnittskosten (`realizedYears`).
+- **Kennzahlen:** Abstand zum Hoch, bester/schlechtester Monat, Beta und Korrelation zum FTSE (ab 20 Tagen, braucht FTSE-Kurse), Top 3/Top 5/effektive Positionen, Zielvermögen-Rechner (Rechenbeispiel, keine Prognose; Einstellung `goal`). **Portfolio:** Beitrag der Positionen zum Gewinn (Top 5/Flop 5). **Investiert:** Sparplan je Position (Durchschnittskurs, ausgefallene Monate). **Gewichtung:** zusätzlich Region und Branche (nur manuell zuordenbar, Vorschläge zum Anlegen).
+- Gebühren im echten Export stehen **getrennt** vom Betrag (Spalte `fee` positiv); Einstand = −Betrag + Gebühr, Erlös = Betrag − Gebühr.
 
 ## Roadmap (noch nicht umgesetzt)
 
