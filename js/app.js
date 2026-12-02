@@ -9,7 +9,6 @@ import { lineChart, groupedBars, segBar, bindCharts, MONTHS } from './charts.js'
 import { weights as computeWeights, classNames, guessClass, fundIsins, DIMENSIONS } from './weights.js';
 import { makeExtras } from './views_extra.js';
 import { buildBackup, validateBackup } from './backup.js';
-import { validateBriefing, mergeBriefings, positionsListText } from './briefing.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const ICONS = {
@@ -18,15 +17,12 @@ const ICONS = {
   weights: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/>',
   earn: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M9 13l3 3 3-3"/>',
   invest: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
-  news: '<path d="M4 5h13v14H6a2 2 0 0 1-2-2V5z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>',
   import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>',
 };
-// [id, Seitentitel, Beschriftung in der schmalen Tab-Leiste]
-const TABS = [['kpi', 'Kennzahlen', 'KPIs'], ['portfolio', 'Portfolio', 'Portfolio'], ['weights', 'Gewichtung', 'Gewichte'], ['earn', 'Erträge', 'Erträge'], ['invest', 'Investiert', 'Investiert'], ['news', 'News', 'News'], ['import', 'Import', 'Import']];
+const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['weights', 'Gewichtung'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
   settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
-  briefings: [], briefId: null, briefPreview: null,
   sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
@@ -51,7 +47,6 @@ async function load() {
     await db.put('history', state.history[q.isin]);
   }
   if (oldQuotes.length) await db.clearStore('quotes');
-  state.briefings = (await db.getAll('briefings')).sort((a, b) => b.created.localeCompare(a.created));
   state.settings = await db.getSettings();
   applyTheme();
   applyTxSettings();
@@ -71,7 +66,7 @@ function recompute() {
 }
 
 function render() {
-  $('#tabs').innerHTML = TABS.map(([id, , l]) => `<button data-tab="${id}" aria-label="${TABS.find((x) => x[0] === id)[1]}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
   $('#title').textContent = state.sub === 'tx' ? 'Buchungen' : state.sub === 'detail' ? (state.pos.find((q) => q.isin === state.detail)?.name || 'Position') : TABS.find(([id]) => id === state.tab)[1];
   const m = state.message ? msg(state.message.kind, state.message.html) : '';
   state.message = null;
@@ -142,7 +137,6 @@ const parseDe = (v) => { const t = String(v).trim().replace(/\./g, '').replace('
 async function patchSettings(p) { state.settings = { ...state.settings, ...p }; await db.saveSettings(state.settings); }
 
 const views = {
-  news() { return X.news(); },
   kpi() {
     if (!state.txs.length) return needData();
     const pos = state.pos, t = A.totals(pos), al = A.allocation(pos), today = todayIso();
@@ -349,7 +343,6 @@ const views = {
       <h2>Depotüberträge</h2><div class="card">
         <p class="mute">${state.allTxs.filter((t) => t.type === 'transferIn' || t.type === 'transferOut').length} Depotübertrag/-überträge (Security transfer) in den Daten. Stehen die Käufe dieser Werte schon in der Historie, würden Überträge den Bestand verdoppeln. Darum werden sie standardmäßig ignoriert.</p>
         ${chips([['ignore', 'Ignorieren'], ['include', 'Mitrechnen']], st.transfers, 'transfers')}</div>
-      <h2>Briefing</h2><div class="card"><p class="mute">${state.briefings.length} Wochenbriefing(s) gespeichert. Laden und lesen kannst du sie im Tab „News“.</p><button class="ghost" data-go="news">Zu den News</button></div>
       ${X.backupCard()}
       <h2>Daten</h2><div class="card"><p class="mute">${state.allTxs.length} Buchungen, ${Object.keys(state.history).length} Kursreihen gespeichert.</p><div class="actions"><button class="ghost" id="txopen">Buchungen ansehen</button><button class="ghost danger" id="wipe">Alle lokalen Daten löschen</button></div></div>`;
   },
@@ -403,24 +396,6 @@ document.addEventListener('click', async (e) => {
     const a = document.createElement('a'); a.href = url; a.download = `depot-sicherung-${todayIso()}.json`; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     state.message = { kind: 'ok', html: 'Sicherung heruntergeladen. Bewahre die Datei sicher auf, sie enthält deine Buchungen.' }; return render();
-  }
-  if (d.brief) { state.briefId = d.brief; return render(); }
-  if (b.id === 'bpick') return $('#bfile').click();
-  if (b.id === 'bcancel') { state.briefPreview = null; return render(); }
-  if (b.id === 'bcommit') {
-    const { kept } = mergeBriefings(state.briefings, state.briefPreview.data);
-    await db.replaceBriefings(kept); state.briefId = state.briefPreview.data.id; state.briefPreview = null; await load();
-    state.message = { kind: 'ok', html: 'Briefing übernommen.' }; return render();
-  }
-  if (d.bdel) {
-    if (!confirm('Dieses Briefing löschen?')) return;
-    await db.replaceBriefings(state.briefings.filter((x) => x.id !== d.bdel)); state.briefId = null; await load(); return render();
-  }
-  if (b.id === 'bcopy') {
-    const text = positionsListText(state.pos), n = state.pos.filter((p) => p.shares > 0).length;
-    try { await navigator.clipboard.writeText(text); state.message = { kind: 'ok', html: `Positionsliste kopiert (${n} Positionen, ohne Beträge). Füge sie im Chat ein und bitte um ein Wochenbriefing.` }; }
-    catch { state.message = { kind: 'info', html: `Kopieren nicht möglich. Markiere den Text und kopiere ihn von Hand:<textarea readonly rows="${Math.min(n + 2, 10)}">${esc(text)}</textarea>` }; }
-    return render();
   }
   if (b.id === 'rpick') return $('#rfile').click();
   if (b.id === 'rcancel') { state.backup = null; return render(); }
@@ -488,9 +463,6 @@ document.addEventListener('change', async (e) => {
     state.classOpen = true; if (isCls) applyTxSettings(); render();
   } else if (t.id === 'rfile' && t.files[0]) {
     try { state.backup = validateBackup(await t.files[0].text()); } catch { state.backup = { ok: false, errors: ['Die Datei konnte nicht gelesen werden.'] }; }
-    render();
-  } else if (t.id === 'bfile' && t.files[0]) {
-    try { state.briefPreview = validateBriefing(await t.files[0].text(), todayIso()); } catch { state.briefPreview = { ok: false, errors: ['Die Datei konnte nicht gelesen werden.'] }; }
     render();
   } else if (t.id === 'txyear') {
     state.txf = { ...state.txf, year: t.value, limit: 100 }; $('#txlist').innerHTML = X.txList();
