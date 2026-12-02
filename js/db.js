@@ -1,6 +1,6 @@
 // IndexedDB: einziger Speicherort für Depotdaten. Nichts verlässt den Browser.
 import { sanitizeSettings } from './backup.js';
-const NAME = 'depot', VERSION = 2;
+const NAME = 'depot', VERSION = 4; // 3 hatte kurz einen Speicher „briefings“; ab 4 wird er entfernt (Browser dürfen nicht zu einer niedrigeren Version zurück)
 let dbp;
 function open() {
   return (dbp ??= new Promise((resolve, reject) => {
@@ -10,6 +10,7 @@ function open() {
       for (const [n, k] of [['transactions', 'key'], ['quotes', 'isin'], ['settings', 'id'], ['history', 'id']]) {
         if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: k });
       }
+      if (db.objectStoreNames.contains('briefings')) db.deleteObjectStore('briefings');
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);

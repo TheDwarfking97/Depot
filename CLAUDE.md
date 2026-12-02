@@ -66,6 +66,10 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - **Kennzahlen:** Abstand zum Hoch, bester/schlechtester Monat, Beta und Korrelation zum FTSE (ab 20 Tagen, braucht FTSE-Kurse), Top 3/Top 5/effektive Positionen, Zielvermögen-Rechner (Rechenbeispiel, keine Prognose; Einstellung `goal`). **Portfolio:** Beitrag der Positionen zum Gewinn (Top 5/Flop 5). **Investiert:** Sparplan je Position (Durchschnittskurs, ausgefallene Monate). **Gewichtung:** zusätzlich Region und Branche (nur manuell zuordenbar, Vorschläge zum Anlegen).
 - Gebühren im echten Export stehen **getrennt** vom Betrag (Spalte `fee` positiv); Einstand = −Betrag + Gebühr, Erlös = Betrag − Gebühr.
 
+## News / Wochenbriefing (nicht in der App)
+
+- Es gibt **keinen News-Tab** in der App (Entscheidung des Nutzers; ein kurz vorhandener wurde wieder entfernt, DB-Version 4 löscht den alten Speicher `briefings`). Das Wochenbriefing (Rückblick je Wert, Termine nächste Woche, marktbewegende Entscheidungen, Marktüberblick) läuft stattdessen als **geplante Aufgabe** in einer Claude-Sitzung (samstags morgens) und wird dort gelesen. Für die Recherche gehen die Namen der Positionen (keine Beträge) in die Suche; die Liste steht im Text der geplanten Aufgabe, nicht im Repo (echte Daten nie ins Repo). Die App bleibt ohne Netzwerkzugriff.
+
 ## Roadmap (noch nicht umgesetzt)
 
 - **`tools/kurse_laden.py` komprimiert übertragen** (Header `Accept-Encoding: gzip`, Antwort mit `gzip` entpacken): senkt das Datenvolumen vermutlich von ca. 8–15 MB auf 2–3 MB. Vom Nutzer für später vorgemerkt, noch nicht umsetzen, solange er es nicht freigibt.
