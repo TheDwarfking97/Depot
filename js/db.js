@@ -33,14 +33,17 @@ export async function addTransactions(rows) {
   return { added: fresh.length, duplicates: rows.length - fresh.length };
 }
 export async function getSettings() {
-  const d = { id: 'main', benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true };
+  const d = { id: 'main', benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system' };
   const s = (await wrap((await store('settings')).get('main'))) ?? {};
   const benchmarks = { ...d.benchmarks };
   for (const [k, v] of Object.entries(s.benchmarks ?? {})) if (ISIN_RE.test(v) && k in benchmarks) benchmarks[k] = v;
   // Altlasten früherer Versionen (API-Schlüssel, Symbole) entfernen – der API-Abruf existiert nicht mehr.
   const transfers = s.transfers === 'include' ? 'include' : 'ignore', savingsPaidIn = s.savingsPaidIn !== false;
-  if ('apiKey' in s || 'symbols' in s || 'quota' in s) await put('settings', { id: 'main', benchmarks, transfers, savingsPaidIn });
-  return { id: 'main', benchmarks, transfers, savingsPaidIn };
+  const classMap = s.classMap && typeof s.classMap === 'object' ? s.classMap : {};
+  const customClasses = Array.isArray(s.customClasses) ? s.customClasses.filter((c) => typeof c === 'string') : [];
+  const theme = ['light', 'dark'].includes(s.theme) ? s.theme : 'system';
+  if ('apiKey' in s || 'symbols' in s || 'quota' in s) await put('settings', { id: 'main', benchmarks, transfers, savingsPaidIn, classMap, customClasses, theme });
+  return { id: 'main', benchmarks, transfers, savingsPaidIn, classMap, customClasses, theme };
 }
 export const saveSettings = (s) => put('settings', { ...s, id: 'main' });
 export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history']) await clearStore(n); }

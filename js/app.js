@@ -5,13 +5,22 @@ import * as S from './series.js';
 import * as R from './reports.js';
 import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
 import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
-import { lineChart, groupedBars, MONTHS } from './charts.js';
+import { lineChart, groupedBars, segBar, bindCharts, MONTHS } from './charts.js';
+import { weights as computeWeights, classNames, guessClass } from './weights.js';
 import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
-const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
+const ICONS = {
+  kpi: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  portfolio: '<path d="M3 17l5-6 4 3 8-9"/><path d="M3 21h18"/>',
+  weights: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/>',
+  earn: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M9 13l3 3 3-3"/>',
+  invest: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
+  import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>',
+};
+const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['weights', 'Gewichtung'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true }, allTxs: [],
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system' }, allTxs: [], classOpen: false,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
 };
@@ -38,6 +47,7 @@ async function load() {
   state.settings = await db.getSettings();
   // Depotüberträge verschieben nur Bestände, die Käufe stehen schon in der Historie: standardmäßig ausklammern.
   state.txs = state.settings.transfers === 'include' ? state.allTxs : state.allTxs.filter((t) => t.type !== 'transferIn' && t.type !== 'transferOut');
+  applyTheme();
   recompute();
 }
 function recompute() {
@@ -46,24 +56,31 @@ function recompute() {
 }
 
 function render() {
-  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" ${id === state.tab ? 'aria-current="page"' : ''}>${l}</button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
   $('#title').textContent = TABS.find(([id]) => id === state.tab)[1];
   const m = state.message ? msg(state.message.kind, state.message.html) : '';
   state.message = null;
   $('#view').innerHTML = m + views[state.tab]();
+  bindCharts($('#view'));
+}
+
+function applyTheme() {
+  const t = state.settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  try { if (t === 'light' || t === 'dark') localStorage.setItem('depot-theme', t); else localStorage.removeItem('depot-theme'); } catch { /* egal */ }
 }
 
 const needData = () => `<div class="empty">Noch keine Daten.<div class="actions center"><button class="primary" data-go="import">CSV importieren</button></div></div>`;
 const kpi = (l, v, c = '', sub = '') => `<div class="card kpi"><small>${l}</small><b class="${c}">${v}</b>${sub ? `<div class="small mute">${sub}</div>` : ''}</div>`;
 const chips = (items, active, attr, fit = false) => `<div class="chips${fit ? ' fit' : ''}" role="group">${items.map(([id, l]) => `<button class="chip" data-${attr}="${id}" aria-pressed="${id === active}">${l}</button>`).join('')}</div>`;
-const benchChips = () => `<div class="chips" role="group" aria-label="Benchmarks">${BENCHMARKS.map((b) => `<button class="chip bm ${BM_CLS[b.id]}" data-bench="${b.id}" aria-pressed="${state.bench[b.id]}">${b.label}</button>`).join('')}</div>`;
+const benchChips = () => `<div class="chips" role="group" aria-label="Benchmarks">${BENCHMARKS.map((b) => `<button class="chip bm ${BM_CLS[b.id]}" data-bench="${b.id}" aria-pressed="${state.bench[b.id]}"><i class="dot ${BM_CLS[b.id]}"></i>${b.label}</button>`).join('')}</div>`;
 const sign = (x) => (x > 0 ? '+' : '');
 
 function statusLine() {
   const dates = Object.values(state.history).map((h) => h.lastDate).filter(Boolean).sort();
   const need = coverage().filter((c) => !c.points);
   return `<div class="card status"><div class="small mute">${dates.length ? `Schlusskurse bis ${fmtDate(dates.at(-1))}` : 'Noch keine Kurse'}${need.length ? ` · ohne Kurse: ${need.map((c) => esc(c.label)).join(', ')}` : ''}</div>
-    <button class="primary" data-go="import">Kurse eintragen</button></div>`;
+    <button class="ghost" data-go="import">Kurse eintragen</button></div>`;
 }
 
 function noSeriesHint() {
@@ -130,10 +147,11 @@ const views = {
     return `${statusLine()}
       ${w ? chips(S.PERIODS, state.period, 'period', true) : msg('info', 'Für Rendite, Volatilität und Benchmark-Vergleich werden Kurse benötigt (Tab „Import“ → Kurshistorie).')}
       ${w?.r.short ? msg('info', `Zeitraum reicht weiter zurück als die Daten – gezeigt ab ${fmtDate(w.r.from)}.`) : ''}
-      <h2>Wert</h2><div class="grid">
-        ${kpi('Portfoliowert', t.value !== null ? fmtEur(t.value) : '–', '', t.missingQuotes ? `${t.missingQuotes} Position(en) ohne Kurs` : '')}
+      <section class="hero"><small>${t.value !== null ? 'Portfoliowert' : 'Einstandswert (ohne Kurse)'}</small>
+        <div class="hero-num">${fmtEur0(t.value !== null ? t.value : t.cost)}</div>
+        ${t.unrealized !== null ? `<div class="hero-sub ${cls(t.unrealized)}">${sign(t.unrealized)}${fmtEur(t.unrealized)}${t.cost > 0 ? ` (${fmtPct(t.unrealized / t.cost)})` : ''} unrealisiert</div>` : `<div class="hero-sub mute">${t.missingQuotes ? `${t.missingQuotes} Position(en) ohne Kurs` : ''}</div>`}</section>
+      <div class="grid">
         ${kpi('Einstandswert', fmtEur(t.cost))}
-        ${kpi('Unrealisiert', t.unrealized !== null ? fmtEur(t.unrealized) : '–', cls(t.unrealized), t.value !== null && t.cost > 0 ? fmtPct(t.unrealized / t.cost) : '')}
         ${kpi('Realisiert', fmtEur(t.realized), cls(t.realized))}</div>
       ${perf}${cmp}
       <h2>Erträge & Kosten</h2><div class="grid">
@@ -157,16 +175,16 @@ const views = {
     const base = s.total.index[r.start], v0 = s.total.value[r.start] || s.total.value.find((v) => v > 0) || 1;
     const pLine = [];
     for (let i = r.start; i <= r.end; i++) pLine.push([s.dates[i], perf ? (s.total.index[i] / base - 1) * 100 : s.total.value[i]]);
-    lines.push({ cls: 'c0', points: pLine });
-    legend.push(['Portfolio', 'c0', perf ? fmtPct(st.pct) : fmtEur0(st.valueEnd), perf ? '' : '']);
+    lines.push({ cls: 'c0', label: 'Portfolio', points: pLine, area: true });
+    legend.push(['Portfolio', 'c0', perf ? fmtPct(st.pct) : fmtEur0(st.valueEnd)]);
     for (const b of BENCHMARKS) {
       if (!state.bench[b.id]) continue;
       const pts = S.rebasedLine(bmPoints(b.id), s.dates, r.start, r.end);
-      if (pts.length < 2) { legend.push([b.label, BM_CLS[b.id], 'keine Kurse', '']); continue; }
-      lines.push({ cls: BM_CLS[b.id], points: pts.map(([d, f]) => [d, perf ? (f - 1) * 100 : f * v0]) });
-      legend.push([b.label, BM_CLS[b.id], perf ? fmtPct(pts.at(-1)[1] - 1) : fmtEur0(pts.at(-1)[1] * v0), '']);
+      if (pts.length < 2) { legend.push([b.label, BM_CLS[b.id], 'keine Kurse']); continue; }
+      lines.push({ cls: BM_CLS[b.id], label: b.label, points: pts.map(([d, f]) => [d, perf ? (f - 1) * 100 : f * v0]) });
+      legend.push([b.label, BM_CLS[b.id], perf ? fmtPct(pts.at(-1)[1] - 1) : fmtEur0(pts.at(-1)[1] * v0)]);
     }
-    const chart = lineChart({ lines, label: perf ? 'Performance im Zeitraum' : 'Portfoliowert im Zeitraum', yFormat: perf ? (v) => `${v.toFixed(0)} %` : (v) => fmtEur0(v) });
+    const chart = lineChart({ id: 'pf', lines, label: perf ? 'Performance im Zeitraum' : 'Portfoliowert im Zeitraum', yFormat: perf ? (v) => `${v.toFixed(0)} %` : (v) => fmtEur0(v), valFormat: perf ? (v) => fmtPct(v / 100) : (v) => fmtEur(v) });
     const list = s.isins.map((isin) => {
       const x = s.byIsin[isin];
       if (!(x.value[r.end] > 0) && !(x.value[r.start] > 0)) return null;
@@ -178,16 +196,39 @@ const views = {
       ${chips([['perf', 'Performance'], ['value', 'Portfoliowert']], state.mode, 'mode')}
       ${chips(S.PERIODS, state.period, 'period', true)}${benchChips()}
       ${r.short ? msg('info', `Zeitraum reicht weiter zurück als die Daten – gezeigt ab ${fmtDate(r.from)}.`) : ''}
-      <div class="card"><div class="grid"><div class="kpi"><small>${perf ? `Rendite ${label}` : 'Portfoliowert'}</small><b class="${perf ? cls(st.pct) : ''}">${perf ? fmtPct(st.pct) : fmtEur(st.valueEnd)}</b></div>
-        <div class="kpi"><small>Gewinn/Verlust ${label}</small><b class="${cls(st.gain)}">${sign(st.gain)}${fmtEur(st.gain)}</b></div></div>
+      <section class="hero"><small>${perf ? `Rendite ${label}` : 'Portfoliowert'}</small>
+        <div class="hero-num ${perf ? cls(st.pct) : ''}">${perf ? fmtPct(st.pct) : fmtEur0(st.valueEnd)}</div>
+        <div class="hero-sub ${cls(st.gain)}">${sign(st.gain)}${fmtEur(st.gain)} Gewinn/Verlust im Zeitraum</div></section>
+      <div class="card">
         ${chart}
-        <div class="legend">${legend.map(([l, c, v]) => `<span><i class="dot ${c}"></i>${l} <b>${v}</b></span>`).join('')}</div>
+        ${legend.filter((x) => x[2] === 'keine Kurse').map((x) => `<p class="small warn">Keine Kurse für ${esc(x[0])} – im Import eintragen.</p>`).join('')}
         ${perf ? '' : '<p class="small mute">Benchmarks sind auf den Startwert des Portfolios normiert.</p>'}</div>
       <h2>Positionen · ${label}</h2>
       ${list.map((p) => `<div class="card pos-row"><div><b>${esc(p.name)}</b><div class="small mute">${esc(p.isin)}</div></div>
         <div class="right">${perf ? `<b class="${cls(p.pct)}">${orDash(p.pct, fmtPct)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`
           : `<b>${fmtEur(p.value)}</b><div class="small ${cls(p.gain)}">${sign(p.gain)}${fmtEur(p.gain)}</div>`}</div></div>`).join('') || '<div class="empty">Keine Positionen im Zeitraum.</div>'}
       <div class="actions"><button class="ghost" data-go="import">Kurse eintragen</button></div>`;
+  },
+
+  weights() {
+    if (!state.txs.length) return needData();
+    const st = state.settings, w = computeWeights(state.pos, st.classMap, st.customClasses), names = classNames(st.customClasses);
+    if (!w.items.length) return '<div class="empty">Keine offenen Positionen.</div>';
+    const seg = segBar({ label: 'Gewichtung nach Assetklasse', parts: w.classes.map((c) => ({ label: c.name, share: c.share, slot: c.slot })) });
+    return `<section class="hero"><small>${w.basis} gesamt</small><div class="hero-num">${fmtEur0(w.total)}</div>
+        <div class="hero-sub mute">${w.items.length} Positionen · ${w.classes.length} Klassen${w.missing ? ` · Basis Einstand, für ${w.missing} Position(en) fehlen Kurse` : ''}</div></section>
+      <h2>Nach Assetklasse</h2><div class="card">${seg}
+        ${w.classes.map((c) => `<div class="row"><div><i class="dot k${c.slot}"></i> ${esc(c.name)}<div class="small mute">${c.count} Position(en)</div></div><div><b>${fmtPctPlain(c.share)}</b><div class="small mute">${fmtEur0(c.amount)}</div></div></div>`).join('')}</div>
+      <h2>Nach Position</h2>
+      ${w.items.map((i) => `<div class="card rank"><div class="top"><span class="name">${esc(i.name)}</span><span class="pct">${fmtPctPlain(i.share)}</span></div>
+        <progress max="100" value="${(i.share * 100).toFixed(1)}" aria-label="${esc(i.name)} ${fmtPctPlain(i.share)}"></progress>
+        <div class="sub"><span><i class="dot k${i.slot}"></i>${esc(i.cls)}</span><span>${fmtEur0(i.amount)}</span></div></div>`).join('')}
+      <details class="card" id="classdet" ${state.classOpen ? 'open' : ''}><summary>Klassen zuordnen</summary>
+        <p class="small mute">Die App schätzt die Klasse aus dem Namen (Aktie, ETF, Derivat). Hier kannst du jede Position umstellen und eigene Klassen anlegen.</p>
+        ${w.items.map((i, n) => `<label for="cl-${n}">${esc(i.name)}</label><select id="cl-${n}" data-cls="${esc(i.isin)}"><option value="">Automatisch (${esc(guessClass(i.name))})</option>${names.map((c) => `<option value="${esc(c)}" ${st.classMap[i.isin] === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`).join('')}
+        <label for="newclass">Neue Klasse anlegen</label><input id="newclass" type="text" maxlength="24" placeholder="z. B. Dividendenwerte">
+        <div class="actions"><button class="ghost" id="addclass">Klasse hinzufügen</button></div>
+        <p class="small mute">Die ersten sechs Klassen haben eigene Farben, weitere erscheinen grau.</p></details>`;
   },
 
   earn() {
@@ -199,10 +240,10 @@ const views = {
       return kpi(`${R.CATEGORIES[c].label} ${y} YTD`, fmtEur(x.ytd), '', `Vorjahr bis heute ${fmtEur(x.ytdPrev)}${x.deltaPct !== null ? ` (${fmtPct(x.deltaPct)})` : ''}<br>Vorjahr gesamt ${fmtEur(x.prevYear)}`);
     };
     const m = R.monthlyComparison(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
-    const chart = groupedBars({ a: m.cur, b: m.prev, yFormat: fmtEur0, label: `${label} je Monat ${y} gegen ${y - 1}` });
+    const chart = groupedBars({ id: 'earn', a: m.cur, b: m.prev, yFormat: fmtEur0, valFormat: fmtEur, aLabel: String(y), bLabel: String(y - 1), label: `${label} je Monat ${y} gegen ${y - 1}` });
     return `<h2>Laufendes Jahr</h2><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
       <h2>Monatsvergleich</h2>${chips(Object.entries(R.CATEGORIES).map(([id, c]) => [id, c.label]), state.cat, 'cat')}
-      <div class="card">${chart}<div class="legend"><span><i class="dot sa"></i>${y}</span><span><i class="dot sb"></i>${y - 1}</span></div>
+      <div class="card">${chart}
       <table class="cmp"><thead><tr><th>Monat</th><th>${y}</th><th>${y - 1}</th></tr></thead><tbody>
       ${MONTHS.map((n, i) => `<tr><th>${n}</th><td>${m.cur[i] === null ? '·' : fmtEur(m.cur[i])}</td><td>${fmtEur(m.prev[i])}</td></tr>`).join('')}</tbody></table>
       <p class="small mute">„Betrag“ ist der gebuchte Wert laut Export; Steuern werden separat ausgewiesen.</p></div>`;
@@ -219,7 +260,7 @@ const views = {
       <h2>Monate im Jahresvergleich</h2>${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
       <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
       ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : Math.abs(v) < 0.5 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
-      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Dunklere Felder = mehr Kapital.</p>
+      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Kräftigere Farbe = mehr Kapital.</p>
       <h2>Woraus „Eingezahlt“ besteht</h2><div class="card">
         ${bd.map((r) => `<div class="row"><div>${esc(r.label)}<div class="small mute">${r.count} Buchung(en)${r.label === 'Sparplan-Käufe' && !state.settings.savingsPaidIn ? ' · nicht mitgezählt' : ''}</div></div><div class="${cls(r.amount)}">${fmtEur0(r.amount)}</div></div>`).join('') || '<span class="mute">Keine Einzahlungen gefunden.</span>'}
         <div class="row"><div><b>Eingezahlt</b></div><div><b>${fmtEur0(k.paidIn)}</b></div></div>
@@ -261,6 +302,7 @@ const views = {
         ${BENCHMARKS.map((b) => `<label for="bm-${b.id}">${b.label} (ISIN)</label><input type="text" id="bm-${b.id}" value="${esc(benchIsin(st, b.id))}" autocapitalize="characters" spellcheck="false">`).join('')}
         <div class="actions"><button class="ghost" id="saveSettings">Speichern</button></div></div>
       <h2>Kursabdeckung</h2><div class="card">${cov.map((c) => `<div class="row"><div>${esc(c.label)}<div class="small mute">${esc(c.isin)}</div></div><div>${c.points ? `${c.points} Kurse<div class="small mute">bis ${fmtDate(c.last)}</div>` : '<span class="warn">keine Kurse</span>'}</div></div>`).join('') || '<span class="mute">Importiere zuerst deine Buchungen.</span>'}</div>
+      <h2>Darstellung</h2><div class="card">${chips([['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']], st.theme, 'theme')}<p class="small mute">„System“ folgt der Einstellung deines Handys.</p></div>
       <h2>Depotüberträge</h2><div class="card">
         <p class="mute">${state.allTxs.filter((t) => t.type === 'transferIn' || t.type === 'transferOut').length} Depotübertrag/-überträge (Security transfer) in den Daten. Stehen die Käufe dieser Werte schon in der Historie, würden Überträge den Bestand verdoppeln. Darum werden sie standardmäßig ignoriert.</p>
         ${chips([['ignore', 'Ignorieren'], ['include', 'Mitrechnen']], st.transfers, 'transfers')}</div>
@@ -301,6 +343,14 @@ document.addEventListener('click', async (e) => {
   if (d.cat) { state.cat = d.cat; return render(); }
   if (d.metric) { state.metric = d.metric; return render(); }
   if (d.savings) { state.settings = { ...state.settings, savingsPaidIn: d.savings === 'yes' }; await db.saveSettings(state.settings); await load(); return render(); }
+  if (d.theme) { state.settings = { ...state.settings, theme: d.theme }; await db.saveSettings(state.settings); applyTheme(); return render(); }
+  if (b.id === 'addclass') {
+    const name = $('#newclass').value.trim(), names = classNames(state.settings.customClasses);
+    if (!name) { state.classOpen = true; state.message = { kind: 'err', html: 'Bitte einen Namen für die neue Klasse eingeben.' }; return render(); }
+    if (names.some((c) => c.toLowerCase() === name.toLowerCase())) { state.classOpen = true; state.message = { kind: 'err', html: `Die Klasse „${esc(name)}“ gibt es schon.` }; return render(); }
+    state.settings = { ...state.settings, customClasses: [...state.settings.customClasses, name] };
+    await db.saveSettings(state.settings); state.classOpen = true; state.message = { kind: 'ok', html: `Klasse „${esc(name)}“ angelegt. Ordne ihr unten Positionen zu.` }; return render();
+  }
   if (d.transfers) { state.settings = { ...state.settings, transfers: d.transfers }; await db.saveSettings(state.settings); await load(); return render(); }
   if (b.id === 'pick') $('#file').click();
   else if (b.id === 'ppick') $('#pfile').click();
@@ -338,8 +388,16 @@ document.addEventListener('change', async (e) => {
     try { state.priceResult = parsePriceCsv(await t.files[0].text(), { defaultDate: yesterdayIso(), today: todayIso(), knownIsins: coverage().map((c) => c.isin) }); }
     catch { state.priceResult = { fatal: ['Die Datei konnte nicht gelesen werden.'], errors: [], warnings: [], rows: [] }; }
     render();
+  } else if (t.dataset.cls !== undefined) {
+    const map = { ...state.settings.classMap };
+    if (t.value) map[t.dataset.cls] = t.value; else delete map[t.dataset.cls];
+    state.settings = { ...state.settings, classMap: map };
+    await db.saveSettings(state.settings); state.classOpen = true; render();
   }
 });
+
+// Aufklapp-Zustand der Klassenzuordnung merken (toggle sprudelt nicht hoch, daher Capture)
+document.addEventListener('toggle', (e) => { if (e.target.id === 'classdet') state.classOpen = e.target.open; }, true);
 
 await load(); render();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

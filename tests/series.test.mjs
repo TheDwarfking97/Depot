@@ -132,3 +132,27 @@ test('Beispieldatei durchläuft die Pipeline ohne Kurse', () => {
   const s = S.buildSeries(rows, {}, {});
   assert.ok(s.dates.length >= 1);
 });
+
+import { guessClass, weights, classNames } from '../js/weights.js';
+test('Assetklassen: grobe Einordnung aus dem Namen', () => {
+  const e = ['Vanguard FTSE All-World (Acc)', 'Invesco Global Clean Energy UCITS ETF', 'L&G Global Quality Dividends (Dist)', 'Xtrackers Artificial Intelligence & Big Data (Acc)', 'iShares MSCI India UCITS ETF USD (Acc)'];
+  for (const n of e) assert.equal(guessClass(n), 'ETF', n);
+  for (const n of ['Apple', 'Linde', 'Nestlé', 'British American Tobacco', 'LVMH Moët Henn. L. Vuitton', 'MasterCard A']) assert.equal(guessClass(n), 'Aktie', n);
+  assert.equal(guessClass('GS Optionsschein Classic bezogen auf Tesla, Inc.'), 'Derivat');
+});
+test('Gewichtung: Basis, Klassen, manuelle Zuordnung, Farben-Slots', () => {
+  const pos = [
+    { isin: 'A', name: 'Apple', shares: 2, cost: 100, value: 300 },
+    { isin: 'B', name: 'World ETF (Acc)', shares: 1, cost: 600, value: 700 },
+    { isin: 'C', name: 'Alt', shares: 0, cost: 0, value: null },
+  ];
+  const w = weights(pos);
+  assert.equal(w.basis, 'Marktwert'); assert.equal(w.total, 1000);
+  assert.deepEqual(w.items.map((i) => [i.isin, i.share, i.cls]), [['B', 0.7, 'ETF'], ['A', 0.3, 'Aktie']]);
+  assert.deepEqual(w.classes.map((c) => [c.name, c.slot]), [['ETF', 1], ['Aktie', 0]]);
+  const m = weights(pos, { A: 'Wachstum' }, ['Wachstum']);   // eigene Klasse, Farbe folgt der Klasse (Slot 3)
+  assert.equal(m.classes.find((c) => c.name === 'Wachstum').slot, 3); assert.equal(m.items.find((i) => i.isin === 'A').auto, false);
+  const noPrice = weights([{ ...pos[0], value: null }, pos[1]]);          // fehlt ein Kurs: für alle Einstandswert
+  assert.equal(noPrice.basis, 'Einstandswert'); assert.equal(noPrice.total, 700); assert.equal(noPrice.missing, 1);
+  assert.deepEqual(classNames(['X', 'ETF']), ['Aktie', 'ETF', 'Derivat', 'X']);
+});
