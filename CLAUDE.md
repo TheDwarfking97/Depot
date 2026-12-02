@@ -55,7 +55,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Roadmap (noch nicht umgesetzt)
 
 - **`tools/kurse_laden.py` komprimiert übertragen** (Header `Accept-Encoding: gzip`, Antwort mit `gzip` entpacken): senkt das Datenvolumen vermutlich von ca. 8–15 MB auf 2–3 MB. Vom Nutzer für später vorgemerkt, noch nicht umsetzen, solange er es nicht freigibt.
-- **Upload-Button für Kurse an prominenter Stelle** (Annahme, mit dem Nutzer noch zu bestätigen): Die Kurs-CSV (`kurse.csv` aus `tools/kurse_laden.py`) soll direkt auf Kennzahlen/Portfolio per Knopf hochgeladen werden können, statt über den Umweg Import-Tab. Dazu passt ein Hinweis „Schlusskurse sind X Tage alt“ ab 8 Tagen. Teil des geplanten Wochen-Workflows: samstags Skript in Termux (ggf. mit Update-Modus, der nur neue Tage lädt, und Termux:Widget-Knopf), danach Upload in der App. Vom Nutzer für später vorgemerkt, noch nicht umsetzen.
+- **Wochen-Workflow für Kurse** (Ziel des Nutzers: einmal pro Woche, samstags; Details noch offen): Skript `tools/kurse_laden.py` in Termux ausführen (Ideen: Update-Modus, der nur neue Tage lädt; Termux:Widget-Knopf, benötigt Termux aus F-Droid), danach `kurse.csv` wie bisher über **Import → Kurs-CSV wählen** in die App laden. Ein eigener Upload-Button ist **nicht** nötig (Entscheidung des Nutzers: der Import-Tab genügt). Offen, noch nicht beschlossen: Hinweis „Schlusskurse sind X Tage alt“ ab 8 Tagen. Nichts davon umsetzen, solange der Nutzer es nicht freigibt.
 - Sonst keine offenen Punkte. Der frühere Plan „Auto-Update beim App-Start“ entfällt, weil der API-Abruf entfernt wurde. Ideen für später: Export der Kurshistorie als CSV (Sicherung), Erinnerung „Kurse von gestern eintragen“.
 
 ## Arbeitsweise
