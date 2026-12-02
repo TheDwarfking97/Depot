@@ -54,7 +54,8 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 
 ## Roadmap (noch nicht umgesetzt)
 
-- Keine offenen Punkte. Der frühere Plan „Auto-Update beim App-Start“ entfällt, weil der API-Abruf entfernt wurde. Ideen für später: Export der Kurshistorie als CSV (Sicherung), Erinnerung „Kurse von gestern eintragen“.
+- **`tools/kurse_laden.py` komprimiert übertragen** (Header `Accept-Encoding: gzip`, Antwort mit `gzip` entpacken): senkt das Datenvolumen vermutlich von ca. 8–15 MB auf 2–3 MB. Vom Nutzer für später vorgemerkt, noch nicht umsetzen, solange er es nicht freigibt.
+- Sonst keine offenen Punkte. Der frühere Plan „Auto-Update beim App-Start“ entfällt, weil der API-Abruf entfernt wurde. Ideen für später: Export der Kurshistorie als CSV (Sicherung), Erinnerung „Kurse von gestern eintragen“.
 
 ## Arbeitsweise
 
