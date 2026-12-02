@@ -19,9 +19,10 @@ const ICONS = {
   invest: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
   import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>',
 };
-const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['weights', 'Gewichtung'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
+// [id, Seitentitel, Beschriftung in der schmalen Tab-Leiste]
+const TABS = [['portfolio', 'Portfolio', 'Portfolio'], ['kpi', 'Kennzahlen', 'KPIs'], ['weights', 'Gewichtung', 'Gewichte'], ['earn', 'Erträge', 'Erträge'], ['invest', 'Investiert', 'Investiert'], ['import', 'Import', 'Import']];
 const state = {
-  tab: 'kpi', txs: [], history: {}, pos: [], series: null,
+  tab: 'portfolio', txs: [], history: {}, pos: [], series: null,
   settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
   sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
@@ -65,7 +66,7 @@ function recompute() {
 }
 
 function render() {
-  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([id, title, l]) => `<button data-tab="${id}" aria-label="${title}" ${id === state.tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><span>${l}</span></button>`).join('');
   $('#title').textContent = state.sub === 'tx' ? 'Buchungen' : state.sub === 'detail' ? (state.pos.find((q) => q.isin === state.detail)?.name || 'Position') : TABS.find(([id]) => id === state.tab)[1];
   const m = state.message ? msg(state.message.kind, state.message.html) : '';
   state.message = null;
@@ -398,7 +399,7 @@ document.addEventListener('click', async (e) => {
   if (b.id === 'rcancel') { state.backup = null; return render(); }
   if (b.id === 'rcommit') {
     const c = state.backup.counts; await db.replaceAll(state.backup.data); state.backup = null; await load();
-    state.message = { kind: 'ok', html: `Wiederhergestellt: ${c.transactions} Buchungen und ${c.history} Kursreihen.` }; state.tab = 'kpi'; state.sub = null; return render();
+    state.message = { kind: 'ok', html: `Wiederhergestellt: ${c.transactions} Buchungen und ${c.history} Kursreihen.` }; state.tab = 'portfolio'; state.sub = null; return render();
   }
   if (d.period) { state.period = d.period; return render(); }
   if (d.mode) { state.mode = d.mode; return render(); }
@@ -430,7 +431,7 @@ document.addEventListener('click', async (e) => {
     const r = await db.replaceTransactions(state.importResult.rows);
     state.importResult = null; await load();
     state.message = { kind: 'ok', html: `${r.added} Buchung(en) importiert${r.removed ? `, der bisherige Datensatz (${r.removed} Buchungen) wurde ersetzt` : ''}.` };
-    state.tab = 'kpi'; render();
+    state.tab = 'portfolio'; render();
   } else if (b.id === 'saveSettings') {
     const benchmarks = {}, bad = [];
     for (const x of BENCHMARKS) { const v = $(`#bm-${x.id}`).value.trim().toUpperCase(); if (ISIN_RE.test(v)) benchmarks[x.id] = v; else bad.push(x.label); }
