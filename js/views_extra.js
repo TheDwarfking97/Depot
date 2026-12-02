@@ -3,9 +3,9 @@
 import * as A from './analysis.js';
 import * as S from './series.js';
 import * as R from './reports.js';
-import { lineChart } from './charts.js';
+import { lineChart, heatMap, MONTHS } from './charts.js';
 import { weights, concentration, DIMENSIONS } from './weights.js';
-import { fmtEur, fmtEur0, fmtNum, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
+import { fmtEur, fmtEur0, fmtNum, fmtNum0, fmtPct, fmtPctPlain, fmtDate, cls, esc } from './format.js';
 
 const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const monthName = (ym) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
@@ -87,7 +87,7 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
   function dividends() {
     const today = todayIso(), d = R.dividendStats(state.txs, state.pos, today);
     if (!d.rows.length) return '';
-    const cal = R.payoutCalendar(state.txs, state.pos.filter((p) => p.shares > 0).map((p) => p.isin), today, 6), calTotal = cal.reduce((s, c) => s + c.amount, 0);
+    const cal = R.payoutCalendar(state.txs, state.pos.filter((p) => p.shares > 0), today, 12), calTotal = cal.reduce((s, c) => s + c.amount, 0);
     const row = (r) => tapRow(r.isin, `<div class="top"><span class="name">${esc(r.name)}</span><span class="pct">${fmtEur(r.ttm)}</span></div>
       <div class="sub"><span>${r.yoc !== null ? `Yield on Cost ${dePct(r.yoc)}` : r.open ? '–' : 'nicht mehr gehalten'}</span><span>${r.growth !== null ? `Wachstum ${fmtPct(r.growth)}` : ''}</span></div>`, 'rank');
     return `<h2>Dividenden je Position</h2><div class="grid">
@@ -96,10 +96,10 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
       ${d.rows.slice(0, 8).map(row).join('')}
       ${d.rows.length > 8 ? `<details class="card"><summary>Alle ${d.rows.length} Positionen</summary>${d.rows.slice(8).map(row).join('')}</details>` : ''}
       <p class="small mute">Yield on Cost = Auszahlungen der letzten 12 Monate geteilt durch den Einstand. Wachstum = letztes volles Jahr gegen das Jahr davor.</p>
-      <h2>Voraussichtliche Auszahlungen</h2><div class="card">
+      <h2>Voraussichtliche Auszahlungen (12 Monate)</h2><div class="card">
         ${cal.map((c) => `<div class="row"><div>${esc(monthName(c.ym))}<div class="small mute">${c.names.length ? esc(c.names.slice(0, 3).join(', ') + (c.names.length > 3 ? ` +${c.names.length - 3}` : '')) : 'nichts erwartet'}</div></div><div>${c.amount ? fmtEur(c.amount) : '–'}</div></div>`).join('')}
-        <div class="row"><div><b>Summe 6 Monate</b></div><div><b>${fmtEur(calTotal)}</b></div></div>
-        <p class="small mute">Schätzung nach den gleichen Monaten des Vorjahres bei noch gehaltenen Positionen. Beträge und Termine ändern sich.</p></div>`;
+        <div class="row"><div><b>Summe 12 Monate</b></div><div><b>${fmtEur(calTotal)}</b></div></div>
+        <p class="small mute">Schätzung: Auszahlung je Stück im gleichen Monat des Vorjahres (sonst des Jahres davor) mal deine aktuelle Stückzahl, netto. Dividendenänderungen, Währung und genaue Termine sind nicht berücksichtigt.</p></div>`;
   }
 
   // ---------- Steuerjahr ----------
@@ -186,5 +186,21 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
       ${all.length > 10 ? '<p class="small mute">Gezeigt: die 5 größten Gewinner und Verlierer.</p>' : ''}`;
   }
 
-  return { detail, txView, txList, backupCard, dividends, taxYearSection, savings, goal, riskCards, concentrationCards, contribution, tapRow };
+  // ---------- Monate im Jahresvergleich: kompakte Farbkacheln, Tippen öffnet die Werte ----------
+  function heatCard() {
+    const mx = R.investMatrix(state.txs, state.metric, todayIso()), label = R.MATRIX_METRICS[state.metric].label;
+    return `${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
+      <button class="heatbtn card" data-matrix aria-label="${esc(label)} je Monat und Jahr, tippen für die Werte">${heatMap({ rows: mx.rows, label: `${label} je Monat und Jahr` })}
+        <div class="heatlegend"><span class="small mute">weniger</span><i class="hl hl0"></i><i class="hl hl1"></i><i class="hl hl2"></i><i class="hl hl3"></i><i class="hl hl4"></i><span class="small mute">mehr</span></div>
+        <div class="small mute heathint">Tippen für die Werte</div></button>`;
+  }
+  function matrixView() {
+    const mx = R.investMatrix(state.txs, state.metric, todayIso());
+    return `${back()}${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
+      <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
+      ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((val, i) => `<td class="l${r.levels[i]}">${val === null ? '·' : Math.abs(val) < 0.5 ? '–' : fmtNum0(val)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
+      </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben. Auszahlungen und Verkäufe mindern den Wert. Kräftigere Farbe = mehr Kapital. Seitlich wischen für alle Monate.</p>`;
+  }
+
+  return { heatCard, matrixView, detail, txView, txList, backupCard, dividends, taxYearSection, savings, goal, riskCards, concentrationCards, contribution, tapRow };
 }

@@ -2,10 +2,18 @@
 export const BASE_CLASSES = ['Aktie', 'ETF', 'Derivat'];
 export const UNASSIGNED = 'Nicht zugeordnet';
 // Gewichtungs-Sichten: Assetklasse wird geschätzt, Region und Branche ordnet der Nutzer selbst zu (Vorschläge zum Anlegen).
+const EUROPE = new Set(['AT', 'BE', 'CH', 'CZ', 'DE', 'DK', 'ES', 'FI', 'FR', 'GB', 'GR', 'HU', 'IE', 'IT', 'LU', 'NL', 'NO', 'PL', 'PT', 'SE']);
+const ASIA = new Set(['JP', 'CN', 'HK', 'KR', 'TW', 'SG', 'IN', 'AU', 'NZ']);
+// Region einer Aktie grob aus dem ISIN-Länderkürzel (Sitzland). Bei ETFs bedeutungslos, sie brauchen keine Zuordnung.
+export function regionOf(isin) {
+  const c = String(isin ?? '').slice(0, 2).toUpperCase();
+  return c === 'US' ? 'USA' : EUROPE.has(c) ? 'Europa' : ASIA.has(c) ? 'Asien-Pazifik' : UNASSIGNED;
+}
+export const FUND_LABEL = 'ETFs (keine Zuordnung nötig)';
 export const DIMENSIONS = {
   cls: { label: 'Assetklasse', base: BASE_CLASSES, guess: (p) => guessClass(p.name), suggestions: [] },
-  region: { label: 'Region', base: [], guess: () => UNASSIGNED, suggestions: ['USA', 'Europa', 'Welt', 'Schwellenländer', 'Asien-Pazifik'] },
-  sector: { label: 'Branche', base: [], guess: () => UNASSIGNED, suggestions: ['Technologie', 'Gesundheit', 'Konsum', 'Finanzen', 'Industrie', 'Rohstoffe', 'Immobilien', 'Energie', 'Versorger'] },
+  region: { label: 'Region', base: ['USA', 'Europa', 'Asien-Pazifik'], guess: (p) => regionOf(p.isin), fundLabel: FUND_LABEL, suggestions: ['Welt', 'Schwellenländer', 'Kanada', 'Sonstige'] },
+  sector: { label: 'Branche', base: [], guess: () => UNASSIGNED, fundLabel: FUND_LABEL, suggestions: ['Technologie', 'Gesundheit', 'Konsum', 'Finanzen', 'Industrie', 'Rohstoffe', 'Immobilien', 'Energie', 'Versorger'] },
 };
 export const MAX_CLASS_SLOTS = 6; // so viele Klassen bekommen eine eigene Farbe, der Rest wird grau
 
@@ -29,7 +37,7 @@ export function weights(positions, map = {}, custom = [], dim = DIMENSIONS.cls) 
   const total = open.reduce((s, p) => s + amountOf(p), 0);
   const names = classNames(custom, dim.base);
   const slotOf = (c) => { const i = names.indexOf(c); return i >= 0 && i < MAX_CLASS_SLOTS ? i : MAX_CLASS_SLOTS; };
-  const items = open.map((p) => ({ isin: p.isin, name: p.name || p.isin, amount: amountOf(p), share: total ? amountOf(p) / total : 0, cls: classOf(p, map, dim.guess), auto: !map[p.isin] }))
+  const items = open.map((p) => ({ isin: p.isin, name: p.name || p.isin, amount: amountOf(p), share: total ? amountOf(p) / total : 0, cls: p.fund && dim.fundLabel ? dim.fundLabel : classOf(p, map, dim.guess), auto: p.fund ? true : !map[p.isin], fund: !!p.fund }))
     .sort((a, b) => b.amount - a.amount);
   const by = new Map();
   for (const it of items) {

@@ -67,6 +67,14 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 - **Kennzahlen:** Abstand zum Hoch, bester/schlechtester Monat, Beta und Korrelation zum FTSE (ab 20 Tagen, braucht FTSE-Kurse), Top 3/Top 5/effektive Positionen, Zielvermögen-Rechner (Rechenbeispiel, keine Prognose; Einstellung `goal`). **Portfolio:** Beitrag der Positionen zum Gewinn (Top 5/Flop 5). **Investiert:** Sparplan je Position (Durchschnittskurs, ausgefallene Monate). **Gewichtung:** zusätzlich Region und Branche (nur manuell zuordenbar, Vorschläge zum Anlegen).
 - Gebühren im echten Export stehen **getrennt** vom Betrag (Spalte `fee` positiv); Einstand = −Betrag + Gebühr, Erlös = Betrag − Gebühr.
 
+## Erträge, Prognose, Gewichtung, Kachel-Grafik (Stand letzte Änderung)
+
+- **Erträge → Monatsvergleich** (`monthlySeries` in `js/reports.js`): bis zu 4 Jahre wählbar (Jahres-Chips, Standard: laufendes und Vorjahr; Farbslot folgt dem Jahr), Umschalter Balken / Kumuliert (`cumLines`). Die Anzeige über dem Diagramm zeigt standardmäßig immer die **Summe je Jahr**; Berührung eines Monats zeigt zusätzlich die Monatswerte. Monate nach heute sind leer (nicht 0).
+- **Dividendenprognose** (`payoutCalendar`): 12 Monate. Je Monat Summe der Auszahlung **je Aktie** des gleichen Kalendermonats vor 1 Jahr (sonst vor 2 Jahren) × aktuelle Stückzahl; Schätzung, keine Zusage.
+- **Gewichtung Region/Branche:** Zuordnung nur für Aktien (`regionOf` schlägt Region vor); ETFs brauchen keine Zuordnung (Gruppe „ETFs (keine Zuordnung nötig)“).
+- **Investiert → „Monate im Jahresvergleich“:** kompakte Kachel-Grafik ohne Werte (`heatMap`, passt ohne Scrollen auf 360 px); Tippen öffnet die Unteransicht (`state.sub === 'matrix'`) mit Werten und Kennzahl-Umschalter.
+- `index.html` setzt `color-scheme: light dark`, damit Browser kein erzwungenes Dunkel darüberlegen.
+
 ## News / Wochenbriefing (nicht in der App)
 
 - Es gibt **keinen News-Tab** in der App (Entscheidung des Nutzers; ein kurz vorhandener wurde wieder entfernt, DB-Version 4 löscht den alten Speicher `briefings`). Das Wochenbriefing (Rückblick je Wert, Termine nächste Woche, marktbewegende Entscheidungen, Marktüberblick) läuft stattdessen als **geplante Aufgabe** in einer Claude-Sitzung (samstags morgens) und wird dort gelesen. Für die Recherche gehen die Namen der Positionen (keine Beträge) in die Suche; die Liste steht im Text der geplanten Aufgabe, nicht im Repo (echte Daten nie ins Repo). Die App bleibt ohne Netzwerkzugriff.

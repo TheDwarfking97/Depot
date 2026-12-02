@@ -31,15 +31,20 @@ export function ytdSummary(txs, cat, today) {
   return { ytd, ytdPrev, prevYear: sumRange(txs, cat, `${y - 1}-01-01`, `${y - 1}-12-31`), deltaPct: ytdPrev > 0 ? ytd / ytdPrev - 1 : null };
 }
 
-// 12 Monate: laufendes Jahr (null für künftige Monate) gegen Vorjahr.
-export function monthlyComparison(txs, cat, today) {
-  const f = CATEGORIES[cat].f, y = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
-  const cur = Array(12).fill(0), prev = Array(12).fill(0);
-  for (const t of txs) {
-    const ty = Number(t.date.slice(0, 4)), m = Number(t.date.slice(5, 7)) - 1;
-    if (ty === y) cur[m] += f(t); else if (ty === y - 1) prev[m] += f(t);
+// Monatssummen je Jahr (neuestes zuerst) für eine Kategorie. Monate nach heute sind null, cum = fortlaufende Summe.
+export function monthlySeries(txs, cat, today) {
+  const f = CATEGORIES[cat].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
+  const y0 = txs.length ? Math.min(...txs.map((t) => Number(t.date.slice(0, 4)))) : y1;
+  const sums = {};
+  for (let y = y0; y <= y1; y++) sums[y] = Array(12).fill(0);
+  for (const t of txs) { if (t.date > today) continue; const y = Number(t.date.slice(0, 4)); if (sums[y]) sums[y][Number(t.date.slice(5, 7)) - 1] += f(t); }
+  const out = [];
+  for (let y = y1; y >= y0; y--) {
+    const months = sums[y].map((v, m) => (y === y1 && m >= curM ? null : v));
+    let run = 0; const cum = months.map((v) => (v === null ? null : (run += v)));
+    out.push({ year: y, months, cum, total: run });
   }
-  return { year: y, cur: cur.map((v, i) => (i < curM ? v : null)), prev };
+  return out;
 }
 
 const isSavings = (t) => t.type === 'buy' && String(t.typeRaw).toLowerCase() === 'savings plan';
@@ -145,14 +150,36 @@ export function dividendStats(txs, positions, today) {
   return { rows, ttm: sumBy(rows, (r) => r.ttm), taxRate: gross > 0 ? tax / gross : null, tax };
 }
 
-// Voraussichtliche Auszahlungen der nächsten Monate: gleiche Kalendermonate des Vorjahres bei noch gehaltenen Positionen.
-// Nur eine Schätzung, Beträge und Termine ändern sich.
-export function payoutCalendar(txs, openIsins, today, months = 6) {
-  const open = new Set(openIsins), out = [];
+// Voraussichtliche Auszahlungen der nächsten Monate, nur eine Schätzung: je noch gehaltener Position die Auszahlung JE STÜCK im
+// gleichen Kalendermonat des Vorjahres (sonst des Jahres davor) mal die aktuelle Stückzahl. Beträge netto; Dividendenänderungen,
+// Währung und Termine sind nicht berücksichtigt. positions: [{isin, shares}] (nur offene).
+export function payoutCalendar(txs, positions, today, months = 12) {
+  const open = new Map(positions.filter((p) => p.shares > 0).map((p) => [p.isin, p.shares]));
+  const delta = { buy: 1, sell: -1, transferIn: 1, transferOut: -1 };
+  const events = new Map();
+  for (const t of txs) if (open.has(t.isin) && delta[t.type] && t.shares) events.set(t.isin, [...(events.get(t.isin) ?? []), [t.date, delta[t.type] * t.shares]]);
+  const sharesAt = (isin, d) => (events.get(isin) ?? []).reduce((s, [ed, v]) => (ed <= d ? s + v : s), 0);
+  // je Position und Kalendermonat (JJJJ-MM): Auszahlung je Stück
+  const perShare = new Map();
+  for (const t of txs) {
+    if (!PAYOUT(t) || !open.has(t.isin) || t.date > today) continue;
+    const sh = sharesAt(t.isin, t.date);
+    if (sh <= 1e-9) continue;
+    const key = `${t.isin}|${t.date.slice(0, 7)}`;
+    perShare.set(key, (perShare.get(key) ?? 0) + t.amount / sh);
+  }
+  const out = [];
   for (let i = 1; i <= months; i++) {
-    const ym = addMonths(today.slice(0, 8) + '01', i).slice(0, 7), prevYm = `${Number(ym.slice(0, 4)) - 1}${ym.slice(4)}`;
-    const hit = txs.filter((t) => PAYOUT(t) && open.has(t.isin) && t.date.startsWith(prevYm));
-    out.push({ ym, amount: sumBy(hit, (t) => t.amount), names: [...new Set(hit.map((t) => t.description || t.isin))] });
+    const ym = addMonths(today.slice(0, 8) + '01', i).slice(0, 7), y = Number(ym.slice(0, 4)), mm = ym.slice(5);
+    let amount = 0; const names = [];
+    for (const [isin, shares] of open) {
+      for (const back of [1, 2]) {
+        const ps = perShare.get(`${isin}|${y - back}-${mm}`);
+        if (ps !== undefined) { amount += ps * shares; names.push(isin); break; }
+      }
+    }
+    const label = (isin) => txs.findLast((t) => t.isin === isin && t.description)?.description || isin;
+    out.push({ ym, amount, names: names.map(label) });
   }
   return out;
 }

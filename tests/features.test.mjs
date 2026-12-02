@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as A from '../js/analysis.js';
 import * as S from '../js/series.js';
 import * as R from '../js/reports.js';
-import { weights, concentration, DIMENSIONS, UNASSIGNED } from '../js/weights.js';
+import { weights, concentration, DIMENSIONS, UNASSIGNED, regionOf, FUND_LABEL } from '../js/weights.js';
 import { buildBackup, validateBackup, sanitizeSettings } from '../js/backup.js';
 
 const tx = (o) => ({ key: Math.random() + '', time: '12:00:00', typeRaw: '', description: 'X', isin: 'AAA', shares: null, price: null, amount: 0, fee: 0, tax: 0, ...o });
@@ -42,9 +42,53 @@ test('Dividenden je Position, Wachstum, Steuerquote und Kalender', () => {
   near(a.last, 61); near(a.prev, 20); near(a.growth, 61 / 20 - 1); near(a.ttm, 31);        // 2025: 30 + 31; zuletzt: 31 seit 2025-06-15
   near(a.yoc, 31 / 1000); assert.equal(d.rows.find((r) => r.isin === 'BBB').yoc, null);       // geschlossene Position
   near(d.taxRate, 12 / (20 + 30 + 31 + 5 + 12));
-  const cal = R.payoutCalendar(t, ['AAA'], '2026-06-15', 6);
-  assert.equal(cal.length, 6); assert.deepEqual(cal.map((c) => c.ym), ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
-  near(cal[5].amount, 31); assert.deepEqual(cal[5].names, ['X']); assert.equal(cal[2].amount, 0); // BBB nicht gehalten
+});
+
+test('Dividendenkalender: Auszahlung je Stück aus dem Vorjahr mal aktuelle Stückzahl, 12 Monate', () => {
+  const t = [
+    tx({ date: '2024-01-01', type: 'buy', isin: 'AAA', shares: 10, price: 10, amount: -100, description: 'Alpha' }),
+    tx({ date: '2024-01-01', type: 'buy', isin: 'BBB', shares: 5, price: 10, amount: -50, description: 'Beta' }),
+    tx({ date: '2024-12-10', type: 'dividend', isin: 'AAA', amount: 12, description: 'Alpha' }),   // 1,2 je Stück bei 10 Stück
+    tx({ date: '2025-03-10', type: 'dividend', isin: 'AAA', amount: 20, description: 'Alpha' }),   // 2,0 je Stück bei 10 Stück
+    tx({ date: '2025-06-01', type: 'buy', isin: 'AAA', shares: 10, price: 10, amount: -100, description: 'Alpha' }),   // jetzt 20 Stück
+    tx({ date: '2025-09-10', type: 'distribution', isin: 'BBB', amount: 5, description: 'Beta' }),
+    tx({ date: '2026-02-10', type: 'dividend', isin: 'AAA', amount: 24, description: 'Alpha' }),   // 1,2 je Stück bei 20 Stück
+  ];
+  const cal = R.payoutCalendar(t, [{ isin: 'AAA', shares: 20 }], '2026-06-15', 12);   // BBB wird nicht mehr gehalten
+  assert.equal(cal.length, 12); assert.equal(cal[0].ym, '2026-07'); assert.equal(cal[11].ym, '2027-06');
+  const at = (ym) => cal.find((c) => c.ym === ym);
+  near(at('2026-12').amount, 1.2 * 20);          // Dezember: 2025 fehlt, also 2024 (1,2 je Stück) × 20 Stück
+  near(at('2027-02').amount, 1.2 * 20);          // Februar: 2026 (1,2 je Stück)
+  near(at('2027-03').amount, 2 * 20);            // März: 2026 fehlt, also 2025 (2,0 je Stück) × 20 Stück statt 10
+  assert.equal(at('2026-09').amount, 0);         // Beta nicht mehr gehalten
+  assert.deepEqual(at('2027-03').names, ['Alpha']);
+  near(cal.reduce((s, c) => s + c.amount, 0), 24 + 24 + 40);
+  assert.equal(R.payoutCalendar(t, [], '2026-06-15').every((c) => c.amount === 0), true);
+});
+
+test('Monatsreihen je Jahr: Summen, kumuliert, Zukunft ist null', () => {
+  const t = [tx({ date: '2025-01-10', type: 'dividend', amount: 5 }), tx({ date: '2025-03-10', type: 'dividend', amount: 7 }), tx({ date: '2026-02-10', type: 'distribution', amount: 4 }), tx({ date: '2026-07-10', type: 'dividend', amount: 99 })];
+  const s = R.monthlySeries(t, 'income', '2026-06-15');
+  assert.deepEqual(s.map((x) => x.year), [2026, 2025]);                 // neuestes zuerst, ab erstem Jahr mit Buchungen
+  const y26 = s[0], y25 = s[1];
+  assert.equal(y26.months[1], 4); assert.equal(y26.months[6], null); assert.equal(y26.cum[5], 4); assert.equal(y26.cum[6], null);
+  assert.equal(y26.total, 4);                                           // Buchung nach heute zählt nicht
+  assert.deepEqual(y25.cum.slice(0, 4), [5, 5, 12, 12]); assert.equal(y25.total, 12);
+  assert.equal(R.monthlySeries([], 'income', '2026-06-15').length, 1);
+});
+
+test('Region aus ISIN, ETFs brauchen keine Zuordnung', () => {
+  assert.deepEqual(['US0378331005', 'NL0010273215', 'CH0038863350', 'JP3633400001', 'BR1234567890'].map(regionOf), ['USA', 'Europa', 'Europa', 'Asien-Pazifik', UNASSIGNED]);
+  const pos = [{ isin: 'US1', name: 'Apple', shares: 1, cost: 100, value: 300 }, { isin: 'IE1', name: 'Welt ETF (Acc)', shares: 1, cost: 100, value: 700, fund: true },
+    { isin: 'BR1', name: 'Brasil AG', shares: 1, cost: 100, value: 100 }];
+  const w = weights(pos, {}, [], DIMENSIONS.region);
+  const by = Object.fromEntries(w.classes.map((c) => [c.name, c.share]));
+  assert.ok(Math.abs(by.USA - 300 / 1100) < 1e-9); assert.ok(Math.abs(by[FUND_LABEL] - 700 / 1100) < 1e-9); assert.ok(by[UNASSIGNED] > 0);
+  assert.equal(w.items.find((i) => i.isin === 'IE1').fund, true);
+  // manuelle Zuordnung gewinnt bei Aktien, wird bei ETFs ignoriert
+  const m = weights(pos, { US1: 'Europa', IE1: 'USA' }, [], DIMENSIONS.region);
+  assert.equal(m.items.find((i) => i.isin === 'US1').cls, 'Europa'); assert.equal(m.items.find((i) => i.isin === 'IE1').cls, FUND_LABEL);
+  assert.equal(weights(pos, {}, [], DIMENSIONS.cls).items.find((i) => i.isin === 'IE1').cls, 'ETF');   // Assetklasse unverändert
 });
 
 test('Sparplan: Durchschnittskurs und ausgefallene Monate', () => {
