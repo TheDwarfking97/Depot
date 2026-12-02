@@ -55,6 +55,7 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Roadmap (noch nicht umgesetzt)
 
 - **`tools/kurse_laden.py` komprimiert übertragen** (Header `Accept-Encoding: gzip`, Antwort mit `gzip` entpacken): senkt das Datenvolumen vermutlich von ca. 8–15 MB auf 2–3 MB. Vom Nutzer für später vorgemerkt, noch nicht umsetzen, solange er es nicht freigibt.
+- **Upload-Button für Kurse an prominenter Stelle** (Annahme, mit dem Nutzer noch zu bestätigen): Die Kurs-CSV (`kurse.csv` aus `tools/kurse_laden.py`) soll direkt auf Kennzahlen/Portfolio per Knopf hochgeladen werden können, statt über den Umweg Import-Tab. Dazu passt ein Hinweis „Schlusskurse sind X Tage alt“ ab 8 Tagen. Teil des geplanten Wochen-Workflows: samstags Skript in Termux (ggf. mit Update-Modus, der nur neue Tage lädt, und Termux:Widget-Knopf), danach Upload in der App. Vom Nutzer für später vorgemerkt, noch nicht umsetzen.
 - Sonst keine offenen Punkte. Der frühere Plan „Auto-Update beim App-Start“ entfällt, weil der API-Abruf entfernt wurde. Ideen für später: Export der Kurshistorie als CSV (Sicherung), Erinnerung „Kurse von gestern eintragen“.
 
 ## Arbeitsweise
