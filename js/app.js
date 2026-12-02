@@ -22,7 +22,7 @@ const ICONS = {
 const TABS = [['kpi', 'Kennzahlen'], ['portfolio', 'Portfolio'], ['weights', 'Gewichtung'], ['earn', 'Erträge'], ['invest', 'Investiert'], ['import', 'Import']];
 const state = {
   tab: 'kpi', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', savingsPaidIn: true, classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
   sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
   importResult: null, priceResult: null, message: null,
@@ -32,7 +32,6 @@ const $ = (s) => document.querySelector(s);
 const msg = (kind, html) => `<div class="msg ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${html}</div>`;
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const orDash = (x, f) => (x === null || x === undefined || Number.isNaN(x) ? '–' : f(x));
-const ro = () => ({ savingsPaidIn: state.settings.savingsPaidIn });
 const yesterdayIso = () => S.addDays(todayIso(), -1);
 const bmPoints = (id) => state.history[benchIsin(state.settings, id)]?.points;
 
@@ -143,7 +142,7 @@ const views = {
     const w = seriesWindow();
     let perf = '', cmp = '';
     const ttm = R.sumRange(state.txs, 'income', S.addDays(today, -365), today);
-    const inv = R.investKpis(state.txs, today, ro());
+    const inv = R.investKpis(state.txs, today);
     const costs = R.sumRange(state.txs, 'fee', '0000-00-00', today) + R.sumRange(state.txs, 'tax', '0000-00-00', today);
     if (w) {
       const { s, r } = w, end = r.end, all = S.periodStats(s.total, 0, end), days = S.daysBetween(s.dates[0], s.dates[end]);
@@ -189,7 +188,7 @@ const views = {
         ${kpi('Positionen', al.items.length)}
         ${X.concentrationCards()}
         ${kpi('Investiert Ø/Monat', fmtEur0(inv.investedAvg12), '', 'Käufe minus Verkäufe, 12 Monate')}
-        ${kpi('Eingezahlt', fmtEur0(inv.paidIn), '', 'Einzahlungen + Sparplan')}</div>
+        ${kpi('Eingezahlt', fmtEur0(inv.paidIn), '', 'Einzahlungen minus Auszahlungen')}</div>
       ${X.goal(t.value !== null ? t.value : t.cost, inv.paidInAvg12)}`;
   },
 
@@ -286,9 +285,9 @@ const views = {
 
   invest() {
     if (!state.txs.length) return needData();
-    const today = todayIso(), k = R.investKpis(state.txs, today, ro()), mx = R.investMatrix(state.txs, state.metric, today, ro()), bd = R.paidInBreakdown(state.txs, today);
+    const today = todayIso(), k = R.investKpis(state.txs, today), mx = R.investMatrix(state.txs, state.metric, today), cb = R.cashBalance(state.txs, today);
     return `<div class="grid">
-      ${kpi('Eingezahlt', fmtEur0(k.paidIn), '', `Einzahlungen + Sparplan, davon Sparplan ${fmtEur0(k.savingsTotal)}`)}
+      ${kpi('Eingezahlt', fmtEur0(k.paidIn), '', 'Einzahlungen minus Auszahlungen')}
       ${kpi('Investiert', fmtEur0(k.invested), '', 'alle Käufe minus alle Verkäufe')}
       ${kpi('Eingezahlt YTD', fmtEur0(k.paidInYtd), '', `Ø ${fmtEur0(k.paidInAvg12)} pro Monat (12 M.)`)}
       ${kpi('Investiert YTD', fmtEur0(k.investedYtd), '', `Ø ${fmtEur0(k.investedAvg12)} pro Monat (12 M.)`)}</div>
@@ -296,13 +295,11 @@ const views = {
       <div class="card scroll"><table class="matrix"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Σ</th></tr></thead><tbody>
       ${mx.rows.map((r) => `<tr><th>${r.year}</th>${r.cells.map((v, i) => `<td class="l${r.levels[i]}">${v === null ? '·' : Math.abs(v) < 0.5 ? '–' : fmtNum0(v)}</td>`).join('')}<td class="tot">${fmtNum0(r.total)}</td></tr>`).join('')}
       </tbody></table></div><p class="small mute">Beträge in EUR, neuestes Jahr oben, Auszahlungen und Verkäufe mindern den Wert. Kräftigere Farbe = mehr Kapital.</p>
-      <h2>Woraus „Eingezahlt“ besteht</h2><div class="card">
-        ${bd.map((r) => `<div class="row"><div>${esc(r.label)}<div class="small mute">${r.count} Buchung(en)${r.label === 'Sparplan-Käufe' && !state.settings.savingsPaidIn ? ' · nicht mitgezählt' : ''}</div></div><div class="${cls(r.amount)}">${fmtEur0(r.amount)}</div></div>`).join('') || '<span class="mute">Keine Einzahlungen gefunden.</span>'}
-        <div class="row"><div><b>Eingezahlt</b></div><div><b>${fmtEur0(k.paidIn)}</b></div></div>
-        <label>Sparplan-Käufe als Einzahlung zählen</label>
-        ${chips([['yes', 'Ja'], ['no', 'Nein']], state.settings.savingsPaidIn ? 'yes' : 'no', 'savings')}
-        <p class="small mute">Wähle „Nein“, wenn das Geld für den Sparplan schon über „Cash Transfer In“ oder „Deposit“ gezählt ist, sonst würde es doppelt zählen.</p>
-        <p class="small mute">Plausibilität: Eingezahlt minus Investiert = <b>${fmtEur0(k.paidIn - k.invested)}</b>. Das sollte ungefähr dem Bargeld im Scalable-Verrechnungskonto entsprechen (zuzüglich Erträge, abzüglich Kosten). Weicht es stark ab, zählt etwas doppelt.</p></div>
+      <h2>Barbestand laut Buchungen</h2><div class="card">
+        <div class="row"><div><b>Rechnerischer Barbestand</b><div class="small mute">${cb.last ? `Stand letzte Buchung ${esc(fmtDate(cb.last))}` : ''}</div></div><div><b>${fmtEur(cb.total)}</b></div></div>
+        <p class="small mute">Das sollte deinem Kontostand (Verrechnungskonto) bei Scalable entsprechen. Weicht er ab, fehlt eine Buchung im Export oder eine Zeile wurde nicht übernommen.</p>
+        ${cb.rows.map((r) => `<div class="row"><div>${esc(r.label)}<div class="small mute">${r.count} Buchung(en)</div></div><div class="${cls(r.amount)}">${fmtEur(r.amount)}</div></div>`).join('')}
+        <p class="small mute">Sparplan-Käufe sind in „Käufe“ enthalten und werden aus dem Barbestand bezahlt, der aus deinen Einzahlungen stammt. Deshalb zählen sie nicht zusätzlich als Einzahlung.</p></div>
       ${X.savings()}`;
   },
 
@@ -408,7 +405,6 @@ document.addEventListener('click', async (e) => {
   if (d.bench) { state.bench[d.bench] = !state.bench[d.bench]; return render(); }
   if (d.cat) { state.cat = d.cat; return render(); }
   if (d.metric) { state.metric = d.metric; return render(); }
-  if (d.savings) { state.settings = { ...state.settings, savingsPaidIn: d.savings === 'yes' }; await db.saveSettings(state.settings); await load(); return render(); }
   if (d.theme) { state.settings = { ...state.settings, theme: d.theme }; await db.saveSettings(state.settings); applyTheme(); return render(); }
   if (b.id === 'addclass') {
     const isCls = state.dim === 'cls', dim = DIMENSIONS[state.dim], name = $('#newclass').value.trim();

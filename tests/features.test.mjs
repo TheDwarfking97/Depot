@@ -111,12 +111,12 @@ test('Beitrag der Positionen zum Gewinn', () => {
 
 test('Sicherung: Roundtrip, Einstellungen bereinigen, verständliche Fehler', () => {
   const data = { transactions: [tx({ key: 'k1', date: '2026-01-01', type: 'deposit', amount: 5 })], history: [{ id: 'AAA', points: [['2026-01-01', 1.5]], lastDate: '2026-01-01' }],
-    settings: { id: 'main', theme: 'dark', classMap: { AAA: 'ETF' }, customClasses: ['X'], savingsPaidIn: false, benchmarks: { ftse: 'IE00BK5BQT80', dax: 'kaputt' }, apiKey: 'GEHEIM' } };
+    settings: { id: 'main', theme: 'dark', classMap: { AAA: 'ETF' }, customClasses: ['X'], benchmarks: { ftse: 'IE00BK5BQT80', dax: 'kaputt' }, apiKey: 'GEHEIM' } };
   const file = JSON.stringify(buildBackup(data, new Date('2026-12-02T10:00:00Z')));
   assert.ok(!file.includes('"id":"main"'));
   const r = validateBackup(file);
   assert.ok(r.ok); assert.deepEqual(r.counts, { transactions: 1, history: 1, points: 1 });
-  assert.equal(r.data.settings.theme, 'dark'); assert.equal(r.data.settings.savingsPaidIn, false); assert.equal(r.data.settings.benchmarks.dax, 'DE0005933931');
+  assert.equal(r.data.settings.theme, 'dark'); assert.ok(!('savingsPaidIn' in r.data.settings)); assert.equal(r.data.settings.benchmarks.dax, 'DE0005933931');
   assert.ok(!('apiKey' in r.data.settings));
   assert.match(validateBackup('kein json').errors[0], /keine gültige JSON/);
   assert.match(validateBackup('{"a":1}').errors[0], /keine Sicherung der Depot-App/);

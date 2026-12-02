@@ -43,18 +43,45 @@ export function monthlyComparison(txs, cat, today) {
 }
 
 const isSavings = (t) => t.type === 'buy' && String(t.typeRaw).toLowerCase() === 'savings plan';
-// Eingezahlt = Einzahlungen + (optional) Sparplan-Beiträge − Auszahlungen; Investiert = alle Käufe − alle Verkäufe.
-// savingsPaidIn=false, wenn Sparplan-Käufe schon über Cash Transfers/Einzahlungen finanziert und dort gezählt sind.
-export function metricFns(opts = {}) {
-  const sp = opts.savingsPaidIn !== false;
-  return {
-    paidIn: { label: 'Eingezahlt', f: (t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : sp && isSavings(t) ? -t.amount + t.fee : 0) },
-    invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : t.type === 'sell' ? -(t.amount - t.fee) : 0) },
-  };
-}
-export const MATRIX_METRICS = metricFns();
+// Eingezahlt = Einzahlungen (inkl. Cash Transfer In) − Auszahlungen (inkl. Cash Transfer Out). Sparplan-Käufe zählen NICHT:
+// Scalable bezahlt sie aus dem Barbestand, der aus den Einzahlungen kommt (am echten Export bis auf 3 Cent bestätigt).
+// Investiert = alle Käufe − alle Verkäufe (inkl. Gebühren).
+export const MATRIX_METRICS = {
+  paidIn: { label: 'Eingezahlt', f: (t) => (t.type === 'deposit' ? t.amount : t.type === 'withdrawal' ? -Math.abs(t.amount) : 0) },
+  invested: { label: 'Investiert', f: (t) => (t.type === 'buy' ? -t.amount + t.fee : t.type === 'sell' ? -(t.amount - t.fee) : 0) },
+};
 
-// Woraus sich „Eingezahlt“ zusammensetzt (je Buchungstyp), zur Plausibilitätsprüfung.
+// Barbestand laut Buchungen: alles, was das Verrechnungskonto bewegt. Geldwirkung je Buchung:
+// Käufe/Verkäufe: Betrag − Gebühr − Steuer (Spalte tax, z. B. Finanztransaktionssteuer oder Steuer auf den Verkauf);
+// Ein-/Auszahlungen: Betrag − Gebühr; Dividenden, Ausschüttungen, Zinsen: Betrag (bereits netto nach Steuer);
+// Depotgebühren und „Taxes“-Buchungen: Betrag. Depotüberträge und Kapitalmaßnahmen bewegen kein Geld.
+export function cashBalance(txs, today) {
+  const R_ = new Map();
+  const add = (key, label, v, force = false) => {
+    if (!force && Math.abs(v) < 1e-9) return;
+    const r = R_.get(key) ?? { key, label, amount: 0, count: 0 }; r.amount += v; r.count++; R_.set(key, r);
+  };
+  let last = null;
+  for (const t of txs) {
+    if (t.date > today) continue;
+    const a = t.amount, f = t.fee || 0, x = t.tax || 0;
+    if (t.type === 'deposit') { add('dep', 'Einzahlungen', a, true); add('fee_cash', 'Gebühren auf Ein- und Auszahlungen', -f); }
+    else if (t.type === 'withdrawal') { add('wd', 'Auszahlungen', a, true); add('fee_cash', 'Gebühren auf Ein- und Auszahlungen', -f); }
+    else if (t.type === 'buy') { add('buy', 'Käufe (inkl. Sparplan)', a, true); add('fee_trade', 'Gebühren auf Käufe und Verkäufe', -f); add('tax_trade', 'Steuern auf Käufe und Verkäufe', -x); }
+    else if (t.type === 'sell') { add('sell', 'Verkäufe', a, true); add('fee_trade', 'Gebühren auf Käufe und Verkäufe', -f); add('tax_trade', 'Steuern auf Käufe und Verkäufe', -x); }
+    else if (t.type === 'dividend' || t.type === 'distribution') add('pay', 'Dividenden und Ausschüttungen (netto)', a, true);
+    else if (t.type === 'interest') add('int', 'Zinsen', a, true);
+    else if (t.type === 'fee') add('fee_depot', 'Depotgebühren', a, true);
+    else if (t.type === 'tax') add('taxes', 'Steuern und Erstattungen („Taxes“)', a, true);
+    else continue;
+    if (!last || t.date > last) last = t.date;
+  }
+  const order = ['dep', 'fee_cash', 'wd', 'buy', 'sell', 'fee_trade', 'tax_trade', 'pay', 'int', 'fee_depot', 'taxes'];
+  const rows = order.map((k) => R_.get(k)).filter(Boolean);
+  return { rows, total: rows.reduce((s, r) => s + r.amount, 0), last };
+}
+
+// Woraus sich „Eingezahlt“ zusammensetzt (je Buchungstyp).
 export function paidInBreakdown(txs, today) {
   const rows = new Map();
   const add = (label, amount) => { const r = rows.get(label) ?? { label, amount: 0, count: 0 }; r.amount += amount; r.count++; rows.set(label, r); };
@@ -62,14 +89,13 @@ export function paidInBreakdown(txs, today) {
     if (t.date > today) continue;
     if (t.type === 'deposit') add(t.typeRaw || 'Einzahlung', t.amount);
     else if (t.type === 'withdrawal') add(t.typeRaw || 'Auszahlung', -Math.abs(t.amount));
-    else if (isSavings(t)) add('Sparplan-Käufe', -t.amount + t.fee);
   }
   return [...rows.values()].sort((a, b) => b.amount - a.amount);
 }
 
 // Zeilen = Jahre (neuestes oben), Spalten = Monate. Level 0..4 für die Farbabstufung.
-export function investMatrix(txs, metric, today, opts = {}) {
-  const f = metricFns(opts)[metric].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
+export function investMatrix(txs, metric, today) {
+  const f = MATRIX_METRICS[metric].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
   const y0 = txs.length ? Math.min(...txs.map((t) => Number(t.date.slice(0, 4)))) : y1;
   const sums = {};
   for (let y = y0; y <= y1; y++) sums[y] = Array(12).fill(0);
@@ -85,14 +111,13 @@ export function investMatrix(txs, metric, today, opts = {}) {
   return { rows, max };
 }
 
-export function investKpis(txs, today, opts = {}) {
+export function investKpis(txs, today) {
   const sum = (f, from = '0000-00-00') => txs.reduce((s, t) => (t.date >= from && t.date <= today ? s + f(t) : s), 0);
   const y = today.slice(0, 4), from12 = addDays(addMonths(today, -12), 1);
-  const M = metricFns(opts), P = M.paidIn.f, I = M.invested.f;
+  const P = MATRIX_METRICS.paidIn.f, I = MATRIX_METRICS.invested.f;
   return {
     paidIn: sum(P), paidInYtd: sum(P, `${y}-01-01`), paidInAvg12: sum(P, from12) / 12,
     invested: sum(I), investedYtd: sum(I, `${y}-01-01`), investedAvg12: sum(I, from12) / 12,
-    savingsTotal: sum((t) => (isSavings(t) ? -t.amount + t.fee : 0)),
   };
 }
 

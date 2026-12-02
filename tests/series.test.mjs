@@ -102,29 +102,46 @@ test('Erträge: YTD, Vorjahr, Monatsvergleich', () => {
   assert.equal(m.cur[2], 12); assert.equal(m.prev[2], 10); assert.equal(m.cur[6], null); assert.equal(m.prev[10], 7);
   assert.equal(R.sameDayLastYear('2024-02-29'), '2023-02-28');
 });
-test('Investiert: Matrix Jahre × Monate, Eingezahlt = Einzahlung + Sparplan', () => {
+test('Investiert: Matrix Jahre × Monate; Sparplan zählt nicht als Einzahlung', () => {
   const m = R.investMatrix(ytx, 'invested', '2026-06-15');
   assert.deepEqual(m.rows.map((r) => r.year), [2026, 2025]);
   assert.equal(m.rows[0].cells[3], 301); assert.equal(m.rows[0].cells[6], null); assert.equal(m.rows[0].levels[3], 4);
   const p = R.investMatrix(ytx, 'paidIn', '2026-06-15');
-  assert.equal(p.rows[0].cells[3], 101); // nur Sparplan (100 + 1 Gebühr), der normale Kauf zählt nicht als Einzahlung
-  assert.equal(p.rows[1].cells[11], 500); // Einzahlung
-  assert.ok(!('savings' in R.MATRIX_METRICS) && !('deposit' in R.MATRIX_METRICS));
+  assert.equal(p.rows[0].cells[3], 0);     // Sparplan (100 + 1 Gebühr) und Kauf sind keine Einzahlungen
+  assert.equal(p.rows[1].cells[11], 500);  // Einzahlung
   const k = R.investKpis(ytx, '2026-06-15');
-  assert.equal(k.paidIn, 601); assert.equal(k.invested, 301); assert.equal(k.savingsTotal, 101); assert.equal(k.investedYtd, 301);
+  assert.equal(k.paidIn, 500); assert.equal(k.invested, 301); assert.equal(k.investedYtd, 301); assert.ok(!('savingsTotal' in k));
 });
-test('Aufschlüsselung und Schalter für Sparplan', () => {
+test('Aufschlüsselung von Eingezahlt', () => {
   const t3 = [...ytx, tx({ date: '2026-02-02', type: 'deposit', typeRaw: 'Cash Transfer In', amount: 1000 }), tx({ date: '2026-02-03', type: 'withdrawal', typeRaw: 'Cash Transfer Out', amount: -300 })];
-  const bd = R.paidInBreakdown(t3, '2026-06-15');
-  assert.deepEqual(bd.map((r) => [r.label, r.amount, r.count]), [['Cash Transfer In', 1000, 1], ['Einzahlung', 500, 1], ['Sparplan-Käufe', 101, 1], ['Cash Transfer Out', -300, 1]].map((r) => r));
-  assert.equal(R.investKpis(t3, '2026-06-15').paidIn, 500 + 1000 - 300 + 101);
-  assert.equal(R.investKpis(t3, '2026-06-15', { savingsPaidIn: false }).paidIn, 500 + 1000 - 300);
-  assert.equal(R.investMatrix(t3, 'paidIn', '2026-06-15', { savingsPaidIn: false }).rows[0].cells[3], 0);
+  assert.deepEqual(R.paidInBreakdown(t3, '2026-06-15').map((r) => [r.label, r.amount, r.count]), [['Cash Transfer In', 1000, 1], ['Einzahlung', 500, 1], ['Cash Transfer Out', -300, 1]]);
+  assert.equal(R.investKpis(t3, '2026-06-15').paidIn, 500 + 1000 - 300);
+});
+test('Barbestand laut Buchungen: Geldwirkung je Buchungsart (erfundene Werte)', () => {
+  const t = [
+    tx({ date: '2026-01-02', type: 'deposit', amount: 1000, fee: 2 }),                                 // +998
+    tx({ date: '2026-01-03', type: 'deposit', typeRaw: 'Cash Transfer In', amount: 100 }),             // +100
+    tx({ date: '2026-01-04', type: 'withdrawal', amount: -50 }),                                       // −50
+    tx({ date: '2026-02-01', type: 'buy', typeRaw: 'Savings plan', shares: 1, price: 100, amount: -100 }),   // −100
+    tx({ date: '2026-02-02', type: 'buy', shares: 2, price: 100, amount: -200, fee: 1, tax: 0.5 }),   // −201,5
+    tx({ date: '2026-03-01', type: 'sell', shares: 1, price: 150, amount: 150, fee: 1, tax: 4 }),     // +145
+    tx({ date: '2026-03-05', type: 'distribution', amount: 8.5, tax: 1.5 }),                            // +8,5 (netto)
+    tx({ date: '2026-03-06', type: 'interest', amount: 2, tax: 0.5 }),                                  // +2
+    tx({ date: '2026-03-07', type: 'fee', amount: -1.5 }), tx({ date: '2026-03-08', type: 'tax', amount: 3 }),     // −1,5 und +3
+    tx({ date: '2026-03-09', type: 'transferIn', shares: 5 }), tx({ date: '2026-03-10', type: 'transferOut', corp: true, shares: 1 }), // bewegen kein Geld
+    tx({ date: '2027-01-01', type: 'deposit', amount: 999 }),                                          // Zukunft, zählt nicht
+  ];
+  const c = R.cashBalance(t, '2026-12-02');
+  near(c.total, 998 + 100 - 50 - 100 - 201.5 + 145 + 8.5 + 2 - 1.5 + 3, 1e-9);
+  assert.equal(c.last, '2026-03-08');
+  assert.deepEqual(c.rows.map((r) => r.key), ['dep', 'fee_cash', 'wd', 'buy', 'sell', 'fee_trade', 'tax_trade', 'pay', 'int', 'fee_depot', 'taxes']);
+  near(c.rows.find((r) => r.key === 'tax_trade').amount, -4.5); near(c.rows.find((r) => r.key === 'fee_trade').amount, -2);
+  assert.equal(R.cashBalance([], '2026-12-02').total, 0);
 });
 test('Investiert zieht Verkäufe und Eingezahlt Auszahlungen ab', () => {
   const t2 = [...ytx, tx({ date: '2026-05-02', type: 'sell', shares: 1, price: 50, amount: 50, fee: 1 }), tx({ date: '2026-05-03', type: 'withdrawal', amount: -40 })];
   const k = R.investKpis(t2, '2026-06-15');
-  assert.equal(k.invested, 301 - 49); assert.equal(k.paidIn, 601 - 40);
+  assert.equal(k.invested, 301 - 49); assert.equal(k.paidIn, 500 - 40);
   assert.equal(R.investMatrix(t2, 'invested', '2026-06-15').rows[0].cells[4], -49);
 });
 test('Ohne Kurshistorie gibt es keine Zeitreihe und damit keine Rendite', () => {
