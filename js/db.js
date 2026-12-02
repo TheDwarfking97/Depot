@@ -1,13 +1,13 @@
 // IndexedDB: einziger Speicherort für Depotdaten. Nichts verlässt den Browser.
 import { sanitizeSettings } from './backup.js';
-const NAME = 'depot', VERSION = 2;
+const NAME = 'depot', VERSION = 3;
 let dbp;
 function open() {
   return (dbp ??= new Promise((resolve, reject) => {
     const r = indexedDB.open(NAME, VERSION);
     r.onupgradeneeded = () => {
       const db = r.result; // Migration: vorhandene Daten bleiben, neue Speicher kommen hinzu
-      for (const [n, k] of [['transactions', 'key'], ['quotes', 'isin'], ['settings', 'id'], ['history', 'id']]) {
+      for (const [n, k] of [['transactions', 'key'], ['quotes', 'isin'], ['settings', 'id'], ['history', 'id'], ['briefings', 'id']]) {
         if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: k });
       }
     };
@@ -41,14 +41,24 @@ export async function getSettings() {
   return clean;
 }
 // Sicherung: alles lesen bzw. alles in einer Transaktion ersetzen (Buchungen, Kurse, Einstellungen).
-export async function exportAll() {
-  return { transactions: await getAll('transactions'), history: await getAll('history'), settings: await getSettings() };
-}
-export async function replaceAll({ transactions, history, settings }) {
+// Briefings ersetzen (neues Briefing einsortiert, überzählige entfernt) – eine Transaktion.
+export async function replaceBriefings(list) {
   const db = await open();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['transactions', 'history', 'quotes', 'settings'], 'readwrite');
-    for (const n of ['transactions', 'history', 'quotes', 'settings']) tx.objectStore(n).clear();
+    const tx = db.transaction('briefings', 'readwrite'), st = tx.objectStore('briefings');
+    st.clear(); list.forEach((b) => st.put(b));
+    tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+export async function exportAll() {
+  return { transactions: await getAll('transactions'), history: await getAll('history'), settings: await getSettings(), briefings: await getAll('briefings') };
+}
+export async function replaceAll({ transactions, history, settings, briefings = [] }) {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['transactions', 'history', 'quotes', 'settings', 'briefings'], 'readwrite');
+    for (const n of ['transactions', 'history', 'quotes', 'settings', 'briefings']) tx.objectStore(n).clear();
+    briefings.forEach((b) => tx.objectStore('briefings').put(b));
     transactions.forEach((t) => tx.objectStore('transactions').put(t));
     history.forEach((h) => tx.objectStore('history').put(h));
     tx.objectStore('settings').put({ ...settings, id: 'main' });
@@ -56,4 +66,4 @@ export async function replaceAll({ transactions, history, settings }) {
   });
 }
 export const saveSettings = (s) => put('settings', { ...s, id: 'main' });
-export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history']) await clearStore(n); }
+export async function deleteAll() { for (const n of ['transactions', 'quotes', 'settings', 'history', 'briefings']) await clearStore(n); }

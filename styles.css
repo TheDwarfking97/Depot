@@ -77,7 +77,7 @@ details.card[open] summary{margin-bottom:6px}
 
 /* Navigation */
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
-nav button{flex:1;min-width:0;min-height:56px;border:0;background:none;color:var(--ink2);font:inherit;font-size:.64rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 1px}
+nav button{flex:1;min-width:0;min-height:56px;border:0;background:none;color:var(--ink2);font:inherit;font-size:.6rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 1px}
 nav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav button[aria-current=page]{color:var(--accent)}
@@ -149,3 +149,11 @@ progress::-moz-progress-bar{background:var(--ink2);border-radius:4px}
 progress.up::-webkit-progress-value{background:var(--s1)}progress.up::-moz-progress-bar{background:var(--s1)}
 progress.down::-webkit-progress-value{background:var(--neg)}progress.down::-moz-progress-bar{background:var(--neg)}
 input + .chips,select + .chips{margin-top:12px}
+
+.prose{margin:6px 0 4px;line-height:1.5;white-space:pre-line}
+.news-item{border-top:1px solid var(--grid);padding-top:10px;margin-top:10px}
+a.src{color:var(--accent);font-weight:600;text-underline-offset:3px;min-height:44px;display:inline-flex;align-items:center}
+.newsrow .top{margin-bottom:2px}
+ol.small{padding-left:20px;margin:6px 0 0}
+.entry{padding:10px 0;border-top:1px solid var(--grid)}.entry:first-child{border-top:0}
+.newsrow .name{white-space:normal}
