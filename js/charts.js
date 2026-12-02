@@ -33,7 +33,7 @@ export function lineChart({ id, lines, yFormat, valFormat, label }) {
   const zero = lo < 0 && hi > 0 ? `<line class="zero" x1="${L}" x2="${W - R}" y1="${f(Y(0))}" y2="${f(Y(0))}"/>` : '';
   const paths = lines.map((l) => {
     const pts = thin(l.points), d = pts.map((p, i) => `${i ? 'L' : 'M'}${f(X(p[0]))} ${f(Y(p[1]))}`).join('');
-    const area = l.area ? `<path class="area ${l.cls}" d="${d}L${f(X(pts.at(-1)[0]))} ${H - B}L${f(X(pts[0][0]))} ${H - B}Z"/>` : '';
+    const area = l.area ? `<defs><linearGradient id="ga-${id}" class="${l.cls}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="gs0"/><stop offset="1" class="gs1"/></linearGradient></defs><path class="area ${l.cls}" fill="url(#ga-${id})" d="${d}L${f(X(pts.at(-1)[0]))} ${H - B}L${f(X(pts[0][0]))} ${H - B}Z"/>` : '';
     return `${area}<path class="line ${l.cls}" d="${d}"/>`;
   }).join('');
   const ends = lines.map((l) => { const p = l.points.at(-1); return `<circle class="mk ring ${l.cls}" cx="${f(X(p[0]))}" cy="${f(Y(p[1]))}" r="4"/>`; }).join('');
