@@ -1,4 +1,4 @@
-import datetime as dt, importlib.util, os, tempfile, time, unittest
+import datetime as dt, http.cookiejar, http.server, importlib.util, json, os, tempfile, threading, time, unittest, urllib.request
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("kurse_laden", os.path.join(os.path.dirname(__file__), "..", "tools", "kurse_laden.py"))
@@ -69,6 +69,80 @@ class Kurse(unittest.TestCase):
 
     def test_preisformat(self):
         self.assertEqual(K.fmt_price(1234.5), "1234,5000")
+
+class Abbruch(unittest.TestCase):
+    def test_teilergebnis_wird_geschrieben_und_gemeldet(self):
+        import io, contextlib
+        exp = export('2026-01-10;12:00:00;Executed;;Aktie A;Security;Buy;US00AAAAAAA1;"2";"100,00";"-200,00";"0,00";"0,00";EUR')
+        out = exp + ".kurse.csv"; calls = []
+        def fake(isin, start, end, raw=True, fetch=None):
+            calls.append(isin)
+            if len(calls) == 1: return "A.DE", [("2026-01-12", 101.5)], ""
+            raise K.RateLimited()
+        buf = io.StringIO()
+        with mock.patch.object(K, "best_series", fake), mock.patch.object(K.os.path, "expanduser", lambda p: tempfile.mkdtemp()), contextlib.redirect_stdout(buf):
+            K.main(["--export", exp, "--ausgabe", out, "--neu"])
+        text = open(out).read(); os.unlink(exp); os.unlink(out)
+        self.assertEqual(len(calls), 2)                                  # nach dem Abbruch keine weiteren Abrufe
+        self.assertIn('"101,5000"', text) if "US00AAAAAAA1" in calls else None
+        self.assertIn("Abgebrochen", buf.getvalue()); self.assertIn("HTTP 429", buf.getvalue())
+        self.assertTrue(text.startswith("isin,date,price,currency"))
+
+
+class FakeYahoo(http.server.BaseHTTPRequestHandler):
+    """Bildet das Verhalten nach: Cookie über /cookie, Crumb über /crumb, ohne beides oder zu früh 429."""
+    fail_first = 0
+    hits = []
+
+    def log_message(self, *a): pass
+
+    def _send(self, code, body="", headers=()):
+        self.send_response(code)
+        for k, v in headers: self.send_header(k, v)
+        self.end_headers(); self.wfile.write(body.encode())
+
+    def do_GET(self):
+        path, _, q = self.path.partition("?")
+        has_cookie = "A3=ok" in (self.headers.get("Cookie") or "")
+        if path == "/cookie": return self._send(404, "", [("Set-Cookie", "A3=ok; Path=/")])
+        if path == "/crumb": return self._send(200 if has_cookie else 401, "abc123" if has_cookie else "")
+        FakeYahoo.hits.append(path)
+        if FakeYahoo.fail_first < 0 or len(FakeYahoo.hits) <= FakeYahoo.fail_first: return self._send(429)
+        if not has_cookie or "crumb=abc123" not in q: return self._send(429)
+        body = {"quotes": [{"symbol": "ABC.DE"}]} if path == "/search" else {"chart": {"result": []}}
+        self._send(200, json.dumps(body), [("Content-Type", "application/json")])
+
+
+class Yahoo429(unittest.TestCase):
+    def setUp(self):
+        self.srv = http.server.HTTPServer(("127.0.0.1", 0), FakeYahoo)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{self.srv.server_port}"
+        self.old = (K.COOKIE_URL, K.CRUMB_URL, K.SEARCH_URL, K.CHART_URL, K._opener, dict(K._state))
+        K.COOKIE_URL, K.CRUMB_URL, K.SEARCH_URL, K.CHART_URL = base + "/cookie", base + "/crumb", base + "/search", base + "/chart/"
+        K._opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        K._state.update({"crumb": None, "tried": False, "streak": 0}); FakeYahoo.hits = []
+        self.sleeps = []; self.p = mock.patch.object(time, "sleep", self.sleeps.append); self.p.start()
+
+    def tearDown(self):
+        self.p.stop(); self.srv.shutdown()
+        K.COOKIE_URL, K.CRUMB_URL, K.SEARCH_URL, K.CHART_URL, K._opener = self.old[:5]; K._state.update(self.old[5])
+
+    def test_cookie_und_crumb_werden_gesendet(self):
+        FakeYahoo.fail_first = 0
+        self.assertEqual(K.search("US0000000001"), ["ABC.DE"])   # klappt nur mit Cookie + Crumb
+        self.assertEqual(K._state["crumb"], "abc123")
+
+    def test_wiederholt_nach_429_mit_wartezeit(self):
+        FakeYahoo.fail_first = 2
+        self.assertEqual(K.search("US0000000001"), ["ABC.DE"])
+        self.assertEqual(self.sleeps, list(K.WAITS[:2]))          # 8 s, dann 20 s
+
+    def test_abbruch_bei_dauerhaftem_429(self):
+        FakeYahoo.fail_first = -1
+        with self.assertRaises(K.RateLimited): K.search("US0000000001")
+        self.assertEqual(len(FakeYahoo.hits), K.MAX_429_IN_FOLGE)
+
 
 if __name__ == "__main__":
     unittest.main()

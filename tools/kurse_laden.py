@@ -5,7 +5,7 @@ nur Python-Standardbibliothek, keine Anmeldung. Quelle: Yahoo Finance (inoffizie
 
 Aufruf:  python kurse_laden.py [--export DATEI] [--ausgabe DATEI] [--jahre 5] [--adjustiert] [--neu]
 """
-import argparse, csv, datetime as dt, glob, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, csv, datetime as dt, glob, http.cookiejar, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 # Benchmarks der App (EUR, thesaurierend). Der FTSE-All-World-ETF ist zugleich eine eigene Position.
@@ -61,21 +61,68 @@ def windows(positions, today, years):
     return jobs
 
 
-def get_json(url, retries=4):
+# Adressen als Konstanten, damit der Test sie auf einen lokalen Nachbau umbiegen kann.
+COOKIE_URL = "https://fc.yahoo.com"
+CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
+SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
+CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
+WAITS = (8, 20, 45)      # Wartezeiten (Sekunden) nach HTTP 429, bevor erneut versucht wird
+MAX_429_IN_FOLGE = len(WAITS) + 1  # danach brechen wir ab, um Yahoo nicht weiter zu belasten
+
+
+class RateLimited(Exception):
+    """Yahoo antwortet dauerhaft mit 429 (zu viele Anfragen)."""
+
+
+_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+_state = {"crumb": None, "tried": False, "streak": 0}
+
+
+def _open(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json,text/plain,*/*", "Accept-Language": "en-US,en;q=0.9"})
+    return _opener.open(req, timeout=timeout)
+
+
+def crumb():
+    """Yahoo verlangt ein Cookie plus 'Crumb'-Schlüssel (wie im Browser). Einmal holen, dann an jede Anfrage hängen."""
+    if not _state["tried"]:
+        _state["tried"] = True
+        try:
+            try:
+                _open(COOKIE_URL).read()          # antwortet mit 404, setzt aber das Cookie
+            except urllib.error.HTTPError:
+                pass
+            c = _open(CRUMB_URL).read().decode("utf-8", "replace").strip()
+            _state["crumb"] = c if c and "<" not in c and len(c) < 64 else None
+        except Exception:
+            _state["crumb"] = None                # ohne Crumb trotzdem versuchen
+    return _state["crumb"]
+
+
+def get_json(url, retries=len(WAITS) + 1):
+    c = crumb()
+    if c:
+        url += ("&" if "?" in url else "?") + "crumb=" + urllib.parse.quote(c)
     for i in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with _open(url) as r:
+                _state["streak"] = 0
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (404, 400):
                 return None
-            if e.code not in (429, 500, 502, 503, 504) or i == retries - 1:
+            if e.code == 429:
+                _state["streak"] += 1
+                if _state["streak"] >= MAX_429_IN_FOLGE:
+                    raise RateLimited()
+            elif e.code not in (500, 502, 503, 504) or i == retries - 1:
+                raise
+            if i == retries - 1:
                 raise
         except (urllib.error.URLError, TimeoutError):
             if i == retries - 1:
                 raise
-        time.sleep(2 ** i * 1.5)
+        time.sleep(WAITS[min(i, len(WAITS) - 1)])
 
 
 def rank(symbol):
@@ -86,7 +133,7 @@ def rank(symbol):
 
 
 def search(isin, fetch=get_json):
-    d = fetch("https://query2.finance.yahoo.com/v1/finance/search?" + urllib.parse.urlencode({"q": isin, "quotesCount": 12, "newsCount": 0}))
+    d = fetch(SEARCH_URL + "?" + urllib.parse.urlencode({"q": isin, "quotesCount": 12, "newsCount": 0}))
     syms = [q["symbol"] for q in (d or {}).get("quotes", []) if q.get("symbol")]
     return sorted(dict.fromkeys(syms), key=rank)
 
@@ -95,7 +142,7 @@ def fetch_chart(symbol, start, fetch=get_json):
     """Tageskurse von start bis heute (immer bis heute, damit spätere Splits erfasst sind)."""
     p1 = int(dt.datetime.combine(start - dt.timedelta(days=5), dt.time(), dt.timezone.utc).timestamp())
     p2 = int(time.time()) + 86400
-    d = fetch(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?" + urllib.parse.urlencode({"period1": p1, "period2": p2, "interval": "1d", "events": "div,splits"}))
+    d = fetch(CHART_URL + urllib.parse.quote(symbol) + "?" + urllib.parse.urlencode({"period1": p1, "period2": p2, "interval": "1d", "events": "div,splits"}))
     res = ((d or {}).get("chart") or {}).get("result")
     if not res:
         return None
@@ -129,12 +176,13 @@ def unadjust(points, splits):
 def best_series(isin, start, end, raw=True, fetch=get_json):
     """Wählt das beste EUR-Symbol (bevorzugte Börse, gute Abdeckung). Rückgabe (symbol, punkte, hinweis) oder (None, [], grund)."""
     cands = search(isin, fetch)[:8]
+    time.sleep(1.0)
     if not cands:
         return None, [], "kein Symbol gefunden"
     expected = max((end - start).days * 5 / 7, 1)
     best = None
     for sym in cands:
-        time.sleep(0.4)
+        time.sleep(1.0)
         ch = fetch_chart(sym, start, fetch)
         if not ch or ch["currency"] != "EUR":
             continue
@@ -174,7 +222,7 @@ def main(argv=None):
     os.makedirs(cache, exist_ok=True)
     jobs = windows(read_export(path), dt.date.today(), a.jahre)
     print(f"Export: {path}\n{len(jobs)} Werte (inkl. Benchmarks), Zeitraum {a.jahre:g} Jahre. Quelle: Yahoo Finance.\n")
-    rows, problems = [], []
+    rows, problems, aborted = [], [], False
     for n, (isin, (start, end, name)) in enumerate(sorted(jobs.items(), key=lambda x: x[1][2].lower()), 1):
         cf = os.path.join(cache, f"{isin}_{start}_{end}_{'adj' if a.adjustiert else 'raw'}.json")
         try:
@@ -184,6 +232,12 @@ def main(argv=None):
                 sym, pts, note = best_series(isin, start, end, raw=not a.adjustiert)
                 if sym:
                     json.dump([sym, pts, note], open(cf, "w"))
+        except RateLimited:
+            print("\nYahoo blockiert die Anfragen (HTTP 429). Bisherige Ergebnisse sind gespeichert.\n"
+                  "Warte 15–30 Minuten oder wechsle zwischen WLAN und Mobilfunk und starte denselben Befehl erneut,\n"
+                  "bereits geladene Werte werden nicht neu abgerufen.")
+            aborted = True
+            break
         except Exception as e:  # Netzwerk o. Ä.: weiter mit dem nächsten Wert
             sym, pts, note = None, [], f"Fehler: {e}"
         status = f"{sym}, {len(pts)} Kurse" + (f" – {note}" if note else "") if sym else f"ÜBERSPRUNGEN – {note}"
@@ -196,7 +250,7 @@ def main(argv=None):
         f.write("isin,date,price,currency\r\n")
         for isin, d, p in rows:
             f.write(f'{isin},{d},"{fmt_price(p)}",EUR\r\n')
-    print(f"\nFertig: {len(rows)} Kurse in {out_path}")
+    print(f"\n{'Abgebrochen' if aborted else 'Fertig'}: {len(rows)} Kurse in {out_path}")
     if problems:
         print("\nBitte prüfen:")
         for name, isin, st in problems:
