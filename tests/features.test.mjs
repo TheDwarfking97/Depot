@@ -169,3 +169,21 @@ test('Sicherung: Roundtrip, Einstellungen bereinigen, verständliche Fehler', ()
   assert.ok(!bad.ok); assert.ok(bad.errors.some((e) => /Buchung 1: ungültiges Datum/.test(e))); assert.ok(bad.errors.some((e) => /Kursreihe 1/.test(e)));
   assert.deepEqual(sanitizeSettings({ goal: { target: 'x' } }).goal, { target: 0, rate: 0.05, monthly: null });
 });
+
+test('realizedSummary: Gewinn je Verkauf nach Datum, Vorjahr bis heute und gesamt', () => {
+  const tx = (date, type, shares, amount) => ({ date, time: '10:00:00', key: date + type, type, isin: 'XX0000000001', description: 'Test AG', shares, price: 0, amount, fee: 0, tax: 0 });
+  const txs = [tx('2025-01-10', 'buy', 10, -1000), tx('2025-03-01', 'sell', 2, 300), tx('2025-09-01', 'sell', 2, 250), tx('2026-02-01', 'sell', 2, 280)];
+  const pos = A.positions(txs);
+  const r = R.realizedSummary(pos, '2026-06-15');
+  assert.equal(Math.round(r.ytd), 80);        // 280 − 2 × 100
+  assert.equal(Math.round(r.ytdPrev), 100);   // nur der Verkauf bis 15.06.2025
+  assert.equal(Math.round(r.prevYear), 150);
+  assert.equal(r.deltaPct !== null && r.deltaPct < 0, true);
+});
+test('investMatrix: Stufe 0 ohne Investition, 5 für den größten Monat, nach Rang', () => {
+  const tx = (date, amount) => ({ date, time: '10:00:00', key: date, type: 'buy', isin: 'XX0000000001', shares: 1, price: 1, amount: -amount, fee: 0, tax: 0 });
+  const m = R.investMatrix([tx('2026-01-05', 10), tx('2026-02-05', 20), tx('2026-03-05', 5000)], 'invested', '2026-06-15');
+  const lv = m.rows[0].levels;
+  assert.deepEqual([lv[3], lv[4]], [0, 0]);
+  assert.equal(lv[2], 5); assert.ok(lv[0] < lv[1] && lv[1] < lv[2]);
+});

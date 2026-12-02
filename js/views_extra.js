@@ -191,7 +191,7 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
     const mx = R.investMatrix(state.txs, state.metric, todayIso()), label = R.MATRIX_METRICS[state.metric].label;
     return `${chips(Object.entries(R.MATRIX_METRICS).map(([id, c]) => [id, c.label]), state.metric, 'metric')}
       <button class="heatbtn card" data-matrix aria-label="${esc(label)} je Monat und Jahr, tippen für die Werte">${heatMap({ rows: mx.rows, label: `${label} je Monat und Jahr` })}
-        <div class="heatlegend"><span class="small mute">weniger</span><i class="hl hl0"></i><i class="hl hl1"></i><i class="hl hl2"></i><i class="hl hl3"></i><i class="hl hl4"></i><span class="small mute">mehr</span></div>
+        <div class="heatlegend"><span class="small mute">keine</span><i class="hl hl0"></i><span class="small mute">wenig</span><i class="hl hl1"></i><i class="hl hl2"></i><i class="hl hl3"></i><i class="hl hl4"></i><i class="hl hl5"></i><span class="small mute">viel</span></div>
         <div class="small mute heathint">Tippen für die Werte</div></button>`;
   }
   function matrixView() {

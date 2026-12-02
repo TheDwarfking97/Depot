@@ -127,10 +127,6 @@ table.matrix{min-width:580px;font-size:.78rem;table-layout:fixed;font-variant-nu
 table.matrix th,table.matrix td{padding:11px 2px;text-align:center;border:2px solid var(--surface);border-radius:6px}
 table.matrix thead th{color:var(--ink2);font-weight:400}
 table.matrix tbody th{position:sticky;left:0;background:var(--surface);width:50px;text-align:left;padding-left:6px;font-weight:600}
-table.matrix td.l0{color:var(--ink2);background:var(--grid)}
-table.matrix td.l1{background:var(--l1)}table.matrix td.l2{background:var(--l2)}table.matrix td.l3{background:var(--l3);color:#fff}table.matrix td.l4{background:var(--l4);color:#fff}
-:root[data-theme="dark"] table.matrix td.l4{color:#0b0b0b}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) table.matrix td.l4{color:#0b0b0b}}
 table.matrix td.tot{font-weight:700;width:62px;background:none}
 
 /* Positionen und Gewichtung */
@@ -175,7 +171,6 @@ svg .line{filter:drop-shadow(0 0 5px color-mix(in srgb,var(--c) 50%,transparent)
 svg .grid{stroke:var(--grid)}
 .msg{background:color-mix(in srgb,var(--surface) 92%,var(--a1))}
 a.src{color:var(--accent)}
-table.matrix td.l0{background:color-mix(in srgb,var(--a1) 8%,var(--surface))}
 .rank{border-left:3px solid color-mix(in srgb,var(--a1) 70%,transparent)}
 
 /* Jahre als Entität: feste Farbe je Jahr (aktuelles Jahr = Slot 1) */
@@ -188,8 +183,13 @@ table.cmp tr.sum th,table.cmp tr.sum td{font-weight:700;border-top:2px solid var
 button.heatbtn{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;padding:14px}
 svg.heat{width:100%;height:auto;display:block}
 svg.heat .yr{font-size:11px;fill:var(--ink2);font-weight:600}
-svg.heat .hl0{fill:color-mix(in srgb,var(--a1) 9%,var(--surface))}svg.heat .hl1{fill:var(--l1)}svg.heat .hl2{fill:var(--l2)}svg.heat .hl3{fill:var(--l3)}svg.heat .hl4{fill:var(--l4)}
 .heatlegend{display:flex;align-items:center;gap:5px;margin-top:10px}
 i.hl{display:inline-block;width:18px;height:12px;border-radius:3px}
-i.hl0{background:color-mix(in srgb,var(--a1) 9%,var(--surface))}i.hl1{background:var(--l1)}i.hl2{background:var(--l2)}i.hl3{background:var(--l3)}i.hl4{background:var(--l4)}
 .heathint{margin-top:2px}
+
+/* Kacheln: weiß = keine Investition, rot (wenig) bis grün (viel); feste Farben, in Hell und Dunkel gleich */
+:root{--h0:#f5f5fa;--h1:#ef6a6e;--h2:#f39a4b;--h3:#f2d04d;--h4:#9bd45f;--h5:#3fbf6b}
+svg.heat .hl0{fill:var(--h0)}svg.heat .hl1{fill:var(--h1)}svg.heat .hl2{fill:var(--h2)}svg.heat .hl3{fill:var(--h3)}svg.heat .hl4{fill:var(--h4)}svg.heat .hl5{fill:var(--h5)}
+i.hl0{background:var(--h0)}i.hl1{background:var(--h1)}i.hl2{background:var(--h2)}i.hl3{background:var(--h3)}i.hl4{background:var(--h4)}i.hl5{background:var(--h5)}
+table.matrix td.l0{background:var(--h0);color:#5f5f80}
+table.matrix td.l1{background:var(--h1);color:#14142a}table.matrix td.l2{background:var(--h2);color:#14142a}table.matrix td.l3{background:var(--h3);color:#14142a}table.matrix td.l4{background:var(--h4);color:#14142a}table.matrix td.l5{background:var(--h5);color:#14142a}

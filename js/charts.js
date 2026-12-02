@@ -80,7 +80,7 @@ export function cumLines({ id, series, totals, yFormat, valFormat, label }) {
   return `${readout(id)}<svg class="chart" data-chart="${id}" viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${esc(label)}">${grid}<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>${lines}${ends}<line class="xh" data-xh y1="${T}" y2="${H - B}" visibility="hidden"/>${hover}${labels}</svg>`;
 }
 
-// Kompakte Farbkacheln ohne Werte: Zeilen = Jahre, Spalten = Monate; levels 0..4 (0 = nichts/negativ), null = Zukunft.
+// Kompakte Farbkacheln ohne Werte: Zeilen = Jahre, Spalten = Monate; levels 0..5 (0 = keine Investition, 1 rot … 5 grün), null = Zukunft.
 export function heatMap({ rows, label }) {
   const cw = (W - 38) / 12, rh = 24, top = 16, hgt = top + rows.length * rh + 2, f = (x) => x.toFixed(1);
   const head = MONTHS.map((m, i) => `<text class="ax" x="${f(38 + i * cw + cw / 2 - 1.5)}" y="11" text-anchor="middle">${m[0]}</text>`).join('');
