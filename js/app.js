@@ -275,6 +275,10 @@ const views = {
       const x = R.ytdSummary(state.txs, c, today), neg = c === 'fee' || c === 'tax';
       return kpi(`${R.CATEGORIES[c].label} ${y} YTD`, fmtEur(x.ytd), '', `Vorjahr bis heute ${fmtEur(x.ytdPrev)}${x.deltaPct !== null ? ` (${fmtPct(x.deltaPct)})` : ''}<br>Vorjahr gesamt ${fmtEur(x.prevYear)}`);
     };
+    const realizedCard = (td, yr) => {
+      const x = R.realizedSummary(state.pos, td);
+      return kpi(`Realisiert ${yr} YTD`, `${sign(x.ytd)}${fmtEur(x.ytd)}`, cls(x.ytd), `Vorjahr bis heute ${fmtEur(x.ytdPrev)}${x.deltaPct !== null ? ` (${fmtPct(x.deltaPct)})` : ''}<br>Vorjahr gesamt ${fmtEur(x.prevYear)}<br>Gewinne/Verluste aus Verkäufen`);
+    };
     const all = R.monthlySeries(state.txs, state.cat, today), label = R.CATEGORIES[state.cat].label;
     const avail = all.map((x) => x.year), sel = (state.earnYears ?? [y, y - 1]).filter((yr) => avail.includes(yr)).sort((a, b) => b - a).slice(0, 4);
     const picked = sel.length ? sel : [avail[0]], slot = (yr) => Math.min(y - yr + 1, 7);       // Farbe folgt dem Jahr: aktuelles Jahr = Slot 1
@@ -285,7 +289,7 @@ const views = {
     const chart = state.earnMode === 'cum' ? cumLines({ ...common, label: `${label}, kumuliert je Monat` }) : multiBars({ ...common, label: `${label} je Monat` });
     const yearChips = `<div class="chips" role="group" aria-label="Jahre">${avail.slice(0, 8).map((yr) => `<button class="chip" data-year="${yr}" aria-pressed="${picked.includes(yr)}"><i class="dot yc${slot(yr)}"></i>${yr}</button>`).join('')}</div>`;
     const MN = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-    return `<h2>Laufendes Jahr</h2><p class="small mute">Auszahlungen von Aktien zählen als Dividenden, die von ETFs und Fonds als Ausschüttungen (nach der Klasse unter „Gewichtung“).</p><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}</div>
+    return `<h2>Laufendes Jahr</h2><p class="small mute">Auszahlungen von Aktien zählen als Dividenden, die von ETFs und Fonds als Ausschüttungen (nach der Klasse unter „Gewichtung“).</p><div class="grid">${cats.map(card).join('')}${kpi('Erträge gesamt YTD', fmtEur(R.ytdSummary(state.txs, 'income', today).ytd), '', 'Dividenden + Ausschüttungen')}${realizedCard(today, y)}</div>
       <h2>Monatsvergleich</h2>${chips(Object.entries(R.CATEGORIES).map(([id, c]) => [id, c.label]), state.cat, 'cat')}
       ${yearChips}${chips([['bars', 'Balken'], ['cum', 'Kumuliert']], state.earnMode, 'emode')}
       <div class="card">${chart}

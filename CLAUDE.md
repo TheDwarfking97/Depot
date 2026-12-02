@@ -70,9 +70,10 @@ Mobile-first PWA zur Auswertung eines Wertpapierdepots aus einem Scalable-Capita
 ## Erträge, Prognose, Gewichtung, Kachel-Grafik (Stand letzte Änderung)
 
 - **Erträge → Monatsvergleich** (`monthlySeries` in `js/reports.js`): bis zu 4 Jahre wählbar (Jahres-Chips, Standard: laufendes und Vorjahr; Farbslot folgt dem Jahr), Umschalter Balken / Kumuliert (`cumLines`). Die Anzeige über dem Diagramm zeigt standardmäßig immer die **Summe je Jahr**; Berührung eines Monats zeigt zusätzlich die Monatswerte. Monate nach heute sind leer (nicht 0).
+- **Erträge → Laufendes Jahr:** zusätzlich Karte „Realisiert YTD“ (`realizedSummary`, Gewinne/Verluste nach Durchschnittskosten aus `realizedLog` je Verkauf; Vorjahr bis heute und gesamt).
 - **Dividendenprognose** (`payoutCalendar`): 12 Monate. Je Monat Summe der Auszahlung **je Aktie** des gleichen Kalendermonats vor 1 Jahr (sonst vor 2 Jahren) × aktuelle Stückzahl; Schätzung, keine Zusage.
 - **Gewichtung Region/Branche:** Zuordnung nur für Aktien (`regionOf` schlägt Region vor); ETFs brauchen keine Zuordnung (Gruppe „ETFs (keine Zuordnung nötig)“).
-- **Investiert → „Monate im Jahresvergleich“:** kompakte Kachel-Grafik ohne Werte (`heatMap`, passt ohne Scrollen auf 360 px); Tippen öffnet die Unteransicht (`state.sub === 'matrix'`) mit Werten und Kennzahl-Umschalter.
+- **Investiert → „Monate im Jahresvergleich“:** kompakte Kachel-Grafik ohne Werte (`heatMap`, passt ohne Scrollen auf 360 px); Farbskala (Wunsch des Nutzers) **weiß = keine Investition, rot (wenig) bis grün (viel)**, Stufen 1–5 nach Rang der Monatswerte (`investMatrix`), feste Farben `--h0..--h5` in Hell und Dunkel; Tippen öffnet die Unteransicht (`state.sub === 'matrix'`) mit Werten und Kennzahl-Umschalter.
 - `index.html` setzt `color-scheme: light dark`, damit Browser kein erzwungenes Dunkel darüberlegen.
 
 ## News / Wochenbriefing (nicht in der App)

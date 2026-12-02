@@ -31,6 +31,14 @@ export function ytdSummary(txs, cat, today) {
   return { ytd, ytdPrev, prevYear: sumRange(txs, cat, `${y - 1}-01-01`, `${y - 1}-12-31`), deltaPct: ytdPrev > 0 ? ytd / ytdPrev - 1 : null };
 }
 
+// Realisierte Gewinne/Verluste (Durchschnittskosten) laufendes Jahr bis heute, Vorjahr bis heute und Vorjahr gesamt.
+export function realizedSummary(positions, today) {
+  const y = Number(today.slice(0, 4)), prevEnd = sameDayLastYear(today);
+  const sum = (from, to) => sumBy(positions, (p) => sumBy((p.realizedLog ?? []).filter(([d]) => d >= from && d <= to), ([, g]) => g));
+  const ytd = sum(`${y}-01-01`, today), ytdPrev = sum(`${y - 1}-01-01`, prevEnd);
+  return { ytd, ytdPrev, prevYear: sum(`${y - 1}-01-01`, `${y - 1}-12-31`), deltaPct: ytdPrev > 0 ? ytd / ytdPrev - 1 : null };
+}
+
 // Monatssummen je Jahr (neuestes zuerst) für eine Kategorie. Monate nach heute sind null, cum = fortlaufende Summe.
 export function monthlySeries(txs, cat, today) {
   const f = CATEGORIES[cat].f, y1 = Number(today.slice(0, 4)), curM = Number(today.slice(5, 7));
@@ -112,7 +120,10 @@ export function investMatrix(txs, metric, today) {
     for (const v of cells) if (v !== null) max = Math.max(max, v);
     rows.push({ year: y, cells, total: cells.reduce((s, v) => s + (v ?? 0), 0) });
   }
-  for (const r of rows) r.levels = r.cells.map((v) => (v === null || v <= 0 || max <= 0 ? 0 : Math.min(4, Math.ceil((v / max) * 4))));
+  // Stufe 0 = keine Investition (weiß), 1 (rot, wenig) bis 5 (grün, viel); nach Rang, damit ein Ausreißer nicht alles rot färbt.
+  const pos = rows.flatMap((r) => r.cells).filter((v) => v !== null && v > 0).sort((a, b) => a - b);
+  const level = (v) => { let n = 0; while (n < pos.length && pos[n] <= v) n++; return Math.max(1, Math.ceil((n / pos.length) * 5)); };
+  for (const r of rows) r.levels = r.cells.map((v) => (v === null || v <= 0 ? 0 : level(v)));
   return { rows, max };
 }
 

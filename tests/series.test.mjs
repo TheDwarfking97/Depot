@@ -105,7 +105,7 @@ test('Erträge: YTD, Vorjahr, Monatsvergleich', () => {
 test('Investiert: Matrix Jahre × Monate; Sparplan zählt nicht als Einzahlung', () => {
   const m = R.investMatrix(ytx, 'invested', '2026-06-15');
   assert.deepEqual(m.rows.map((r) => r.year), [2026, 2025]);
-  assert.equal(m.rows[0].cells[3], 301); assert.equal(m.rows[0].cells[6], null); assert.equal(m.rows[0].levels[3], 4);
+  assert.equal(m.rows[0].cells[3], 301); assert.equal(m.rows[0].cells[6], null); assert.equal(m.rows[0].levels[3], 5);
   const p = R.investMatrix(ytx, 'paidIn', '2026-06-15');
   assert.equal(p.rows[0].cells[3], 0);     // Sparplan (100 + 1 Gebühr) und Kauf sind keine Einzahlungen
   assert.equal(p.rows[1].cells[11], 500);  // Einzahlung
