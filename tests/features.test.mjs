@@ -201,3 +201,37 @@ test('payoutCalendar: Monatszahler ohne Vorjahresbuchung nutzt den Durchschnitt 
   const few = txs.filter((t) => t.type !== 'distribution' || ['2026-09-15', '2026-10-15', '2026-11-15'].includes(t.date));
   assert.equal(R.payoutCalendar(few, A.positions(few), '2026-12-03')[0].amount, 0);
 });
+
+import { parsePastedAnnounced, mergeAnnounced } from '../js/announced.js';
+test('Angekündigte Dividenden: Zeilen prüfen, Fehler verständlich, nichts stillschweigend verwerfen', () => {
+  const r = parsePastedAnnounced('IE00BK5BQT80 0,12 15.01.2027\nUS0378331005;0,26;2027-05-14\nXX 1 2027-01-01\nIE00BK5BQT80 abc 2027-02-01\nIE00BK5BQT80 0,1 2026-12-01\nDE0005933931 0,3 2027-03-01',
+    { today: '2026-12-03', knownIsins: ['IE00BK5BQT80', 'US0378331005'] });
+  assert.equal(r.total, 6); assert.equal(r.rows.length, 2);
+  assert.deepEqual(r.rows[0], { isin: 'IE00BK5BQT80', date: '2027-01-15', ps: 0.12 });
+  assert.equal(r.errors.length, 4); assert.equal(r.errorLines, 4);
+  assert.match(r.errors.map((e) => e.msg).join('|'), /keine gültige ISIN/); assert.match(r.errors.map((e) => e.msg).join('|'), /nicht zu deinen aktuellen Positionen/);
+  assert.match(r.errors.map((e) => e.msg).join('|'), /keine gültige Zahl/); assert.match(r.errors.map((e) => e.msg).join('|'), /nicht in der Zukunft/);
+  assert.equal(parsePastedAnnounced('  ', {}).fatal.length, 1);
+  const m = mergeAnnounced([{ isin: 'A', date: '2027-01-15', ps: 1 }, { isin: 'B', date: '2026-11-01', ps: 1 }], [{ isin: 'A', date: '2027-01-15', ps: 2 }], '2026-12-03');
+  assert.deepEqual(m, [{ isin: 'A', date: '2027-01-15', ps: 2 }]);
+  assert.deepEqual(sanitizeSettings({ announced: [{ isin: 'IE00BK5BQT80', date: '2027-01-15', ps: 0.1 }, { isin: 'x', date: '2027-01-15', ps: 1 }, { isin: 'IE00BK5BQT80', date: 'kaputt', ps: 1 }] }).announced, [{ isin: 'IE00BK5BQT80', date: '2027-01-15', ps: 0.1 }]);
+});
+test('payoutCalendar: bestätigt (gebucht im laufenden Monat, angekündigt) und geschätzt getrennt', () => {
+  const base = { time: '10:00:00', price: 0, fee: 0, tax: 0 };
+  const A1 = { ...base, isin: 'AA0000000001', description: 'Alpha' }, B1 = { ...base, isin: 'BB0000000002', description: 'Beta' };
+  const txs = [
+    { ...A1, key: '1', date: '2025-01-05', type: 'buy', shares: 10, amount: -100 }, { ...B1, key: '2', date: '2025-01-05', type: 'buy', shares: 10, amount: -100 },
+    { ...A1, key: '3', date: '2025-12-10', type: 'dividend', shares: 0, amount: 10 },   // Vorjahr Dezember: 1,0 je Stück
+    { ...B1, key: '4', date: '2025-12-12', type: 'dividend', shares: 0, amount: 20 },   // 2,0 je Stück
+    { ...A1, key: '5', date: '2026-12-02', type: 'dividend', shares: 0, amount: 11 },   // Alpha im Dezember schon gebucht
+    { ...A1, key: '6', date: '2026-01-15', type: 'dividend', shares: 0, amount: 5 },
+  ];
+  const cal = R.payoutCalendar(txs, A.positions(txs), '2026-12-03', 12, [{ isin: 'AA0000000001', date: '2027-01-20', ps: 0.8 }], { withCurrent: true });
+  assert.equal(cal.length, 13); assert.equal(cal[0].ym, '2026-12'); assert.equal(cal[0].current, true);
+  near(cal[0].confirmed, 11); near(cal[0].estimated, 20);    // Alpha gebucht; Beta nach Vorjahr (2,0 × 10)
+  assert.equal(cal[1].ym, '2027-01'); near(cal[1].confirmed, 8); near(cal[1].estimated, 0);   // angekündigt ersetzt die Schätzung (5 € Vorjahr)
+  near(cal[1].amount, 8);
+  // ohne Ankündigung und ohne withCurrent: wie bisher
+  const plain = R.payoutCalendar(txs, A.positions(txs), '2026-12-03', 12);
+  assert.equal(plain[0].ym, '2027-01'); near(plain[0].estimated, 5); near(plain[0].confirmed, 0);
+});

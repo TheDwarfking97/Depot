@@ -5,6 +5,7 @@ import * as S from './series.js';
 import * as R from './reports.js';
 import { BENCHMARKS, DEFAULT_BENCHMARKS, ISIN_RE, mergePoints, benchIsin } from './history.js';
 import { parsePriceCsv, parsePastedPrices } from './pricecsv.js';
+import { parsePastedAnnounced, mergeAnnounced } from './announced.js';
 import { lineChart, multiBars, cumLines, segBar, bindCharts } from './charts.js';
 import { weights as computeWeights, classNames, classOf, fundIsins, DIMENSIONS } from './weights.js';
 import { makeExtras } from './views_extra.js';
@@ -23,11 +24,11 @@ const ICONS = {
 const TABS = [['portfolio', 'Portfolio', 'Portfolio'], ['kpi', 'Kennzahlen', 'KPIs'], ['weights', 'Gewichtung', 'Gewichte'], ['earn', 'Erträge', 'Erträge'], ['invest', 'Investiert', 'Investiert'], ['import', 'Import', 'Import']];
 const state = {
   tab: 'portfolio', txs: [], history: {}, pos: [], series: null,
-  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
+  settings: { benchmarks: { ...DEFAULT_BENCHMARKS }, transfers: 'ignore', classMap: {}, customClasses: [], theme: 'system', dimMaps: { region: {}, sector: {} }, dimCustom: { region: [], sector: [] }, allowance: 1000, announced: [], goal: { target: 0, rate: 0.05, monthly: null } }, allTxs: [], classOpen: false,
   earnYears: null, earnMode: 'bars',
   sub: null, detail: null, txf: { q: '', kind: 'all', year: 'all', isin: null, limit: 100 }, dim: 'cls', taxYear: null, backup: null,
   period: 'YTD', mode: 'perf', bench: { ftse: true, sp500: true, dax: true }, cat: 'income', metric: 'paidIn',
-  importResult: null, priceResult: null, message: null,
+  importResult: null, priceResult: null, announcedResult: null, message: null,
 };
 const BM_CLS = { ftse: 'c1', sp500: 'c2', dax: 'c3' };
 const $ = (s) => document.querySelector(s);
@@ -345,6 +346,11 @@ const views = {
         <hr><b>Kurs-CSV (auch mehrere Tage, z. B. zum Auffüllen der Vergangenheit)</b>
         <p class="mute">Spalten: <code>isin</code>, <code>price</code>, optional <code>date</code> (JJJJ-MM-TT), <code>currency</code> (nur EUR). Beispiel: <code>beispieldaten/beispiel_kurse.csv</code>.</p>
         <input type="file" id="pfile" accept=".csv,text/csv" hidden><button class="ghost" id="ppick">Kurs-CSV wählen</button></div>${priceHtml()}
+      <h2>Angekündigte Dividenden</h2><div class="card">
+        <p class="mute">Optional: Dividenden, die das Unternehmen schon angekündigt hat (z. B. aus dem Wochenbriefing). Sie zählen in der Prognose als <b>bestätigt</b>, alles andere bleibt Schätzung.</p>
+        <label for="apaste">Eine Zeile je Auszahlung: ISIN Betrag je Stück (netto, EUR) Zahltag</label>
+        <textarea id="apaste" rows="3" spellcheck="false" placeholder="US0378331005 0,26 14.05.2027&#10;IE00BK5BQT80 0,12 2027-01-15"></textarea>
+        <div class="actions"><button class="primary" id="aparse">Prüfen</button></div></div>${announcedHtml()}
       <h2>Benchmarks</h2><div class="card">
         <p class="mute">Vergleich in EUR über thesaurierende ETFs. Die Kurse trägst du wie oben für die ISIN ein. Bitte prüfe die ISINs.</p>
         ${BENCHMARKS.map((b) => `<label for="bm-${b.id}">${b.label} (ISIN)</label><input type="text" id="bm-${b.id}" value="${esc(benchIsin(st, b.id))}" autocapitalize="characters" spellcheck="false">`).join('')}
@@ -367,6 +373,26 @@ function priceHtml() {
     + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
     + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige(r) Kurs(e) bereit.`)
     + (r.rows.length ? `<div class="actions"><button class="primary" id="pcommit">${r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen' : 'Kurse übernehmen'}</button><button class="ghost" id="pcancel">Abbrechen</button></div>` : '');
+}
+
+function announcedHtml() {
+  const r = state.announcedResult, today = todayIso();
+  const name = (isin) => state.pos.find((p) => p.isin === isin)?.name || isin;
+  const stored = (state.settings.announced ?? []).filter((a) => a.date > today);
+  let out = '';
+  if (r) {
+    if (r.fatal.length) out += msg('err', `<b>Eintragen nicht möglich</b><ul>${r.fatal.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`);
+    else {
+      const shown = r.errors.slice(0, 20);
+      out += (r.errors.length ? msg('err', `<b>${r.errorLines} von ${r.total} Zeilen sind fehlerhaft</b><ul>${shown.map((e) => `<li>${esc(formatError(e))}</li>`).join('')}${r.errors.length > shown.length ? `<li>… und ${r.errors.length - shown.length} weitere</li>` : ''}</ul>`) : '')
+        + (r.warnings.length ? msg('info', r.warnings.map(esc).join('<br>')) : '')
+        + msg(r.rows.length ? 'ok' : 'info', `${r.rows.length} gültige Ankündigung(en) bereit.`)
+        + (r.rows.length ? `<div class="actions"><button class="primary" id="acommit">${r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen' : 'Übernehmen'}</button><button class="ghost" id="acancel">Abbrechen</button></div>` : '');
+    }
+  }
+  if (stored.length) out += `<div class="card"><b>Gespeichert (${stored.length})</b>${stored.map((a) => `<div class="row"><div>${esc(name(a.isin))}<div class="small mute">Zahltag ${esc(fmtDate(a.date))}</div></div><div>${a.ps.toLocaleString("de-DE", { maximumFractionDigits: 4 })} € je Stück</div></div>`).join('')}
+    <div class="actions"><button class="ghost danger" id="aclear">Alle Ankündigungen löschen</button></div></div>`;
+  return out;
 }
 
 // ---------- Kurse speichern ----------
@@ -441,6 +467,17 @@ document.addEventListener('click', async (e) => {
   if (b.id === 'pick') $('#file').click();
   else if (b.id === 'ppick') $('#pfile').click();
   else if (b.id === 'pcancel') { state.priceResult = null; render(); }
+  else if (b.id === 'aparse') {
+    state.announcedResult = parsePastedAnnounced($('#apaste').value, { today: todayIso(), knownIsins: state.pos.filter((p) => p.shares > 0).map((p) => p.isin) });
+    render();
+  } else if (b.id === 'acancel') { state.announcedResult = null; render(); }
+  else if (b.id === 'acommit') {
+    const rows = state.announcedResult.rows;
+    await patchSettings({ announced: mergeAnnounced(state.settings.announced ?? [], rows, todayIso()) });
+    state.announcedResult = null; state.message = { kind: 'ok', html: `${rows.length} Ankündigung(en) übernommen. Die Prognose unter Erträge zeigt sie als bestätigt.` }; state.tab = 'earn'; render();
+  } else if (b.id === 'aclear') {
+    if (confirm('Alle gespeicherten Ankündigungen löschen?')) { await patchSettings({ announced: [] }); state.message = { kind: 'ok', html: 'Ankündigungen gelöscht.' }; render(); }
+  }
   else if (b.id === 'pparse') {
     state.priceResult = parsePastedPrices($('#paste').value, { defaultDate: $('#pdate').value || yesterdayIso(), today: todayIso(), knownIsins: coverage().map((c) => c.isin) });
     render();
