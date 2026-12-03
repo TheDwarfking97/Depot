@@ -1,5 +1,6 @@
 // Angekündigte Dividenden (vom Nutzer eingetragen, z. B. aus dem Wochenbriefing). Reine Funktionen, kein Netzwerk.
-// Eine Zeile je Auszahlung: ISIN Betrag-je-Stück Zahltag (JJJJ-MM-TT oder TT.MM.JJJJ), Betrag netto in EUR.
+// Eine Zeile je Auszahlung: ISIN Betrag-je-Stück Zahltag (JJJJ-MM-TT oder TT.MM.JJJJ), Betrag brutto in EUR (die Prognose rechnet
+// mit der bisherigen Netto-Quote des Werts auf netto um).
 import { parseDeNumber } from './importer.js';
 import { ISIN_RE } from './history.js';
 

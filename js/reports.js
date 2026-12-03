@@ -193,7 +193,12 @@ export function payoutCalendar(txs, positions, today, months = 12, announced = [
     return monthlyAvg.get(isin);
   };
   const label = (isin) => txs.findLast((t) => t.isin === isin && t.description)?.description || isin;
-  // Angekündigte Dividenden (Zahltag in der Zukunft) gelten als bestätigt, je Stück mal aktuelle Stückzahl.
+  // Angekündigte Dividenden (Zahltag in der Zukunft) gelten als bestätigt: Brutto je Stück mal aktuelle Stückzahl mal Netto-Quote.
+  // Netto-Quote = bisher netto gezahlt / brutto (amount + tax) je Wert, sonst über alle Werte, sonst 1.
+  const netNum = new Map(), netDen = new Map();
+  for (const t of txs) if (PAYOUT(t) && t.date <= today) { netNum.set(t.isin, (netNum.get(t.isin) ?? 0) + t.amount); netDen.set(t.isin, (netDen.get(t.isin) ?? 0) + t.amount + (t.tax || 0)); }
+  const allNum = sumBy([...netNum.values()], (v) => v), allDen = sumBy([...netDen.values()], (v) => v);
+  const netFactor = (isin) => { const n = netNum.get(isin), d = netDen.get(isin); const f = d > 0 ? n / d : allDen > 0 ? allNum / allDen : 1; return f > 0 && f <= 1 ? f : 1; };
   const ann = announced.filter((a) => open.has(a.isin) && a.date > today);
   const out = [];
   for (let i = withCurrent ? 0 : 1; i <= months; i++) {
@@ -203,7 +208,7 @@ export function payoutCalendar(txs, positions, today, months = 12, announced = [
     if (cur) {
       for (const t of txs) if (PAYOUT(t) && t.date <= today && t.date.startsWith(ym)) { confirmed += t.amount; settled.add(t.isin); names.add(label(t.isin)); confNames.add(label(t.isin)); }
     }
-    for (const a of ann) if (a.date.startsWith(ym)) { confirmed += a.ps * open.get(a.isin); settled.add(a.isin); names.add(label(a.isin)); confNames.add(label(a.isin)); }
+    for (const a of ann) if (a.date.startsWith(ym)) { confirmed += a.ps * open.get(a.isin) * netFactor(a.isin); settled.add(a.isin); names.add(label(a.isin)); confNames.add(label(a.isin)); }
     for (const [isin, shares] of open) {
       if (settled.has(isin)) continue;
       const ps = estimate(isin, y, mm);

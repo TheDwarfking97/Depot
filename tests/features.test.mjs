@@ -235,3 +235,12 @@ test('payoutCalendar: bestätigt (gebucht im laufenden Monat, angekündigt) und 
   const plain = R.payoutCalendar(txs, A.positions(txs), '2026-12-03', 12);
   assert.equal(plain[0].ym, '2027-01'); near(plain[0].estimated, 5); near(plain[0].confirmed, 0);
 });
+test('payoutCalendar: angekündigter Bruttobetrag wird mit der bisherigen Netto-Quote auf netto umgerechnet', () => {
+  const base = { time: '10:00:00', price: 0, fee: 0 };
+  const txs = [
+    { ...base, key: '1', isin: 'AA0000000001', description: 'Alpha', date: '2025-01-05', type: 'buy', shares: 10, amount: -100, tax: 0 },
+    { ...base, key: '2', isin: 'AA0000000001', description: 'Alpha', date: '2026-03-10', type: 'dividend', shares: 0, amount: 8, tax: 2 },   // brutto 10, netto 8 → Quote 0,8
+  ];
+  const cal = R.payoutCalendar(txs, A.positions(txs), '2026-12-03', 12, [{ isin: 'AA0000000001', date: '2027-03-12', ps: 1 }]);
+  near(cal.find((c) => c.ym === '2027-03').confirmed, 1 * 10 * 0.8);
+});

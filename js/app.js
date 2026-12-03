@@ -347,8 +347,8 @@ const views = {
         <p class="mute">Spalten: <code>isin</code>, <code>price</code>, optional <code>date</code> (JJJJ-MM-TT), <code>currency</code> (nur EUR). Beispiel: <code>beispieldaten/beispiel_kurse.csv</code>.</p>
         <input type="file" id="pfile" accept=".csv,text/csv" hidden><button class="ghost" id="ppick">Kurs-CSV wählen</button></div>${priceHtml()}
       <h2>Angekündigte Dividenden</h2><div class="card">
-        <p class="mute">Optional: Dividenden, die das Unternehmen schon angekündigt hat (z. B. aus dem Wochenbriefing). Sie zählen in der Prognose als <b>bestätigt</b>, alles andere bleibt Schätzung.</p>
-        <label for="apaste">Eine Zeile je Auszahlung: ISIN Betrag je Stück (netto, EUR) Zahltag</label>
+        <p class="mute">Optional: Dividenden, die das Unternehmen schon angekündigt hat (z. B. aus dem Wochenbriefing). Sie zählen in der Prognose als <b>bestätigt</b>, alles andere bleibt Schätzung. Der Bruttobetrag wird mit deiner bisherigen Netto-Quote je Wert (Steuer aus deinen Buchungen) auf netto umgerechnet.</p>
+        <label for="apaste">Eine Zeile je Auszahlung: ISIN Betrag je Stück (brutto, EUR) Zahltag</label>
         <textarea id="apaste" rows="3" spellcheck="false" placeholder="US0378331005 0,26 14.05.2027&#10;IE00BK5BQT80 0,12 2027-01-15"></textarea>
         <div class="actions"><button class="primary" id="aparse">Prüfen</button></div></div>${announcedHtml()}
       <h2>Benchmarks</h2><div class="card">
@@ -390,7 +390,7 @@ function announcedHtml() {
         + (r.rows.length ? `<div class="actions"><button class="primary" id="acommit">${r.errors.length ? 'Nur fehlerfreie Zeilen übernehmen' : 'Übernehmen'}</button><button class="ghost" id="acancel">Abbrechen</button></div>` : '');
     }
   }
-  if (stored.length) out += `<div class="card"><b>Gespeichert (${stored.length})</b>${stored.map((a) => `<div class="row"><div>${esc(name(a.isin))}<div class="small mute">Zahltag ${esc(fmtDate(a.date))}</div></div><div>${a.ps.toLocaleString("de-DE", { maximumFractionDigits: 4 })} € je Stück</div></div>`).join('')}
+  if (stored.length) out += `<div class="card"><b>Gespeichert (${stored.length})</b>${stored.map((a) => `<div class="row"><div>${esc(name(a.isin))}<div class="small mute">Zahltag ${esc(fmtDate(a.date))}</div></div><div>${a.ps.toLocaleString("de-DE", { maximumFractionDigits: 4 })} € brutto je Stück</div></div>`).join('')}
     <div class="actions"><button class="ghost danger" id="aclear">Alle Ankündigungen löschen</button></div></div>`;
   return out;
 }
