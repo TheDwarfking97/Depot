@@ -18,11 +18,13 @@ export function sanitizeSettings(s = {}) {
   const dim = (o, f) => Object.fromEntries(['region', 'sector'].map((d) => [d, f(o?.[d])]));
   const num = (x, lo, hi, d) => (Number.isFinite(x) && x >= lo && x <= hi ? x : d);
   const g = s.goal && typeof s.goal === 'object' ? s.goal : {};
+  const announced = (Array.isArray(s.announced) ? s.announced : []).filter((a) => a && ISIN_RE.test(a.isin) && DATE.test(a.date) && Number.isFinite(a.ps) && a.ps > 0)
+    .slice(0, 500).map((a) => ({ isin: a.isin, date: a.date, ps: a.ps }));
   return {
     benchmarks, transfers: s.transfers === 'include' ? 'include' : 'ignore',
     classMap: strMap(s.classMap), customClasses: strList(s.customClasses), theme: ['light', 'dark'].includes(s.theme) ? s.theme : 'system',
     dimMaps: dim(s.dimMaps, strMap), dimCustom: dim(s.dimCustom, strList), allowance: s.allowance === 2000 ? 2000 : 1000,
-    goal: { target: num(g.target, 0, 1e9, 0), rate: num(g.rate, -0.5, 0.5, 0.05), monthly: num(g.monthly, 0, 1e7, null) },
+    announced, goal: { target: num(g.target, 0, 1e9, 0), rate: num(g.rate, -0.5, 0.5, 0.05), monthly: num(g.monthly, 0, 1e7, null) },
   };
 }
 

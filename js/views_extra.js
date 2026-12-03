@@ -87,7 +87,8 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
   function dividends() {
     const today = todayIso(), d = R.dividendStats(state.txs, state.pos, today);
     if (!d.rows.length) return '';
-    const cal = R.payoutCalendar(state.txs, state.pos.filter((p) => p.shares > 0), today, 12), calTotal = cal.reduce((s, c) => s + c.amount, 0);
+    const cal = R.payoutCalendar(state.txs, state.pos.filter((p) => p.shares > 0), today, 12, state.settings.announced ?? [], { withCurrent: true });
+    const calTotal = cal.reduce((s, c) => s + c.amount, 0), calConf = cal.reduce((s, c) => s + c.confirmed, 0);
     const row = (r) => tapRow(r.isin, `<div class="top"><span class="name">${esc(r.name)}</span><span class="pct">${fmtEur(r.ttm)}</span></div>
       <div class="sub"><span>${r.yoc !== null ? `Yield on Cost ${dePct(r.yoc)}` : r.open ? '–' : 'nicht mehr gehalten'}</span><span>${r.growth !== null ? `Wachstum ${fmtPct(r.growth)}` : ''}</span></div>`, 'rank');
     return `<h2>Dividenden je Position</h2><div class="grid">
@@ -96,10 +97,10 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
       ${d.rows.slice(0, 8).map(row).join('')}
       ${d.rows.length > 8 ? `<details class="card"><summary>Alle ${d.rows.length} Positionen</summary>${d.rows.slice(8).map(row).join('')}</details>` : ''}
       <p class="small mute">Yield on Cost = Auszahlungen der letzten 12 Monate geteilt durch den Einstand. Wachstum = letztes volles Jahr gegen das Jahr davor.</p>
-      <h2>Voraussichtliche Auszahlungen (12 Monate)</h2><div class="card">
-        ${cal.map((c) => `<div class="row"><div>${esc(monthName(c.ym))}<div class="small mute">${c.names.length ? esc(c.names.slice(0, 3).join(', ') + (c.names.length > 3 ? ` +${c.names.length - 3}` : '')) : 'nichts erwartet'}</div></div><div>${c.amount ? fmtEur(c.amount) : '–'}</div></div>`).join('')}
-        <div class="row"><div><b>Summe 12 Monate</b></div><div><b>${fmtEur(calTotal)}</b></div></div>
-        <p class="small mute">Schätzung: Auszahlung je Stück im gleichen Monat des Vorjahres (sonst des Jahres davor) mal deine aktuelle Stückzahl, netto. Dividendenänderungen, Währung und genaue Termine sind nicht berücksichtigt.</p></div>`;
+      <h2>Auszahlungen: bestätigt und geschätzt</h2><div class="card">
+        ${cal.map((c) => `<div class="row"><div>${esc(monthName(c.ym))}${c.current ? ' (laufend)' : ''}<div class="small mute">${c.names.length ? esc(c.names.slice(0, 3).join(', ') + (c.names.length > 3 ? ` +${c.names.length - 3}` : '')) : 'nichts erwartet'}</div>${c.amount ? `<progress class="up" max="100" value="${Math.round((c.confirmed / c.amount) * 100)}" aria-label="Anteil bestätigt"></progress><div class="small mute">bestätigt ${fmtEur(c.confirmed)} (${Math.round((c.confirmed / c.amount) * 100)} %) · geschätzt ${fmtEur(c.estimated)}</div>` : ''}</div><div>${c.amount ? fmtEur(c.amount) : '–'}</div></div>`).join('')}
+        <div class="row"><div><b>Summe</b><div class="small mute">bestätigt ${fmtEur(calConf)}${calTotal ? ` (${Math.round((calConf / calTotal) * 100)} %)` : ''} · geschätzt ${fmtEur(calTotal - calConf)}</div></div><div><b>${fmtEur(calTotal)}</b></div></div>
+        <p class="small mute"><b>Bestätigt</b> = im laufenden Monat schon gebucht oder angekündigt (Import → Angekündigte Dividenden). <b>Geschätzt</b> = Auszahlung je Stück im gleichen Monat des Vorjahres (sonst des Jahres davor) mal deine aktuelle Stückzahl, netto. Werte, die jeden Monat auszahlen, aber noch keine Vorjahresbuchung haben, laufen mit dem Durchschnitt der letzten 6 Monate. Dividendenänderungen, Währung und genaue Termine sind nicht berücksichtigt.</p></div>`;
   }
 
   // ---------- Steuerjahr ----------

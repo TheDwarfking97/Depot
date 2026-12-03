@@ -164,7 +164,7 @@ export function dividendStats(txs, positions, today) {
 // Voraussichtliche Auszahlungen der nächsten Monate, nur eine Schätzung: je noch gehaltener Position die Auszahlung JE STÜCK im
 // gleichen Kalendermonat des Vorjahres (sonst des Jahres davor) mal die aktuelle Stückzahl. Beträge netto; Dividendenänderungen,
 // Währung und Termine sind nicht berücksichtigt. positions: [{isin, shares}] (nur offene).
-export function payoutCalendar(txs, positions, today, months = 12) {
+export function payoutCalendar(txs, positions, today, months = 12, announced = [], { withCurrent = false } = {}) {
   const open = new Map(positions.filter((p) => p.shares > 0).map((p) => [p.isin, p.shares]));
   const delta = { buy: 1, sell: -1, transferIn: 1, transferOut: -1 };
   const events = new Map();
@@ -179,18 +179,42 @@ export function payoutCalendar(txs, positions, today, months = 12) {
     const key = `${t.isin}|${t.date.slice(0, 7)}`;
     perShare.set(key, (perShare.get(key) ?? 0) + t.amount / sh);
   }
+  const month0 = today.slice(0, 8) + '01';
+  // Monatszahler: zahlt in mindestens 5 der letzten 6 vollen Monate aus. Fehlt für einen Zielmonat die Vorjahresbuchung
+  // (z. B. weil der Wert erst kürzlich gekauft wurde), gilt der Durchschnitt dieser Monate je Stück.
+  const monthlyAvg = new Map();
+  for (const isin of open.keys()) {
+    const vals = [];
+    for (let i = 1; i <= 6; i++) { const v = perShare.get(`${isin}|${addMonths(month0, -i).slice(0, 7)}`); if (v !== undefined) vals.push(v); }
+    if (vals.length >= 5) monthlyAvg.set(isin, sumBy(vals, (v) => v) / vals.length);
+  }
+  const estimate = (isin, y, mm) => {
+    for (const back of [1, 2]) { const ps = perShare.get(`${isin}|${y - back}-${mm}`); if (ps !== undefined) return ps; }
+    return monthlyAvg.get(isin);
+  };
+  const label = (isin) => txs.findLast((t) => t.isin === isin && t.description)?.description || isin;
+  // Angekündigte Dividenden (Zahltag in der Zukunft) gelten als bestätigt: Brutto je Stück mal aktuelle Stückzahl mal Netto-Quote.
+  // Netto-Quote = bisher netto gezahlt / brutto (amount + tax) je Wert, sonst über alle Werte, sonst 1.
+  const netNum = new Map(), netDen = new Map();
+  for (const t of txs) if (PAYOUT(t) && t.date <= today) { netNum.set(t.isin, (netNum.get(t.isin) ?? 0) + t.amount); netDen.set(t.isin, (netDen.get(t.isin) ?? 0) + t.amount + (t.tax || 0)); }
+  const allNum = sumBy([...netNum.values()], (v) => v), allDen = sumBy([...netDen.values()], (v) => v);
+  const netFactor = (isin) => { const n = netNum.get(isin), d = netDen.get(isin); const f = d > 0 ? n / d : allDen > 0 ? allNum / allDen : 1; return f > 0 && f <= 1 ? f : 1; };
+  const ann = announced.filter((a) => open.has(a.isin) && a.date > today);
   const out = [];
-  for (let i = 1; i <= months; i++) {
-    const ym = addMonths(today.slice(0, 8) + '01', i).slice(0, 7), y = Number(ym.slice(0, 4)), mm = ym.slice(5);
-    let amount = 0; const names = [];
-    for (const [isin, shares] of open) {
-      for (const back of [1, 2]) {
-        const ps = perShare.get(`${isin}|${y - back}-${mm}`);
-        if (ps !== undefined) { amount += ps * shares; names.push(isin); break; }
-      }
+  for (let i = withCurrent ? 0 : 1; i <= months; i++) {
+    const ym = addMonths(month0, i).slice(0, 7), y = Number(ym.slice(0, 4)), mm = ym.slice(5), cur = i === 0;
+    let confirmed = 0, estimated = 0; const names = new Set(), confNames = new Set();
+    const settled = new Set();      // Werte, für die der Monat schon feststeht (gebucht oder angekündigt)
+    if (cur) {
+      for (const t of txs) if (PAYOUT(t) && t.date <= today && t.date.startsWith(ym)) { confirmed += t.amount; settled.add(t.isin); names.add(label(t.isin)); confNames.add(label(t.isin)); }
     }
-    const label = (isin) => txs.findLast((t) => t.isin === isin && t.description)?.description || isin;
-    out.push({ ym, amount, names: names.map(label) });
+    for (const a of ann) if (a.date.startsWith(ym)) { confirmed += a.ps * open.get(a.isin) * netFactor(a.isin); settled.add(a.isin); names.add(label(a.isin)); confNames.add(label(a.isin)); }
+    for (const [isin, shares] of open) {
+      if (settled.has(isin)) continue;
+      const ps = estimate(isin, y, mm);
+      if (ps !== undefined) { estimated += ps * shares; names.add(label(isin)); }
+    }
+    out.push({ ym, amount: confirmed + estimated, confirmed, estimated, current: cur, names: [...names], confirmedNames: [...confNames] });
   }
   return out;
 }
