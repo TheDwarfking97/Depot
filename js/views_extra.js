@@ -99,7 +99,7 @@ export function makeExtras({ state, kpi, chips, msg, orDash, sign, todayIso }) {
       <h2>Voraussichtliche Auszahlungen (12 Monate)</h2><div class="card">
         ${cal.map((c) => `<div class="row"><div>${esc(monthName(c.ym))}<div class="small mute">${c.names.length ? esc(c.names.slice(0, 3).join(', ') + (c.names.length > 3 ? ` +${c.names.length - 3}` : '')) : 'nichts erwartet'}</div></div><div>${c.amount ? fmtEur(c.amount) : '–'}</div></div>`).join('')}
         <div class="row"><div><b>Summe 12 Monate</b></div><div><b>${fmtEur(calTotal)}</b></div></div>
-        <p class="small mute">Schätzung: Auszahlung je Stück im gleichen Monat des Vorjahres (sonst des Jahres davor) mal deine aktuelle Stückzahl, netto. Dividendenänderungen, Währung und genaue Termine sind nicht berücksichtigt.</p></div>`;
+        <p class="small mute">Schätzung: Auszahlung je Stück im gleichen Monat des Vorjahres (sonst des Jahres davor) mal deine aktuelle Stückzahl, netto. Werte, die jeden Monat auszahlen, aber noch keine Vorjahresbuchung haben, laufen mit dem Durchschnitt der letzten 6 Monate. Dividendenänderungen, Währung und genaue Termine sind nicht berücksichtigt.</p></div>`;
   }
 
   // ---------- Steuerjahr ----------

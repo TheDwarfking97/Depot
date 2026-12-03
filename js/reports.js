@@ -179,15 +179,25 @@ export function payoutCalendar(txs, positions, today, months = 12) {
     const key = `${t.isin}|${t.date.slice(0, 7)}`;
     perShare.set(key, (perShare.get(key) ?? 0) + t.amount / sh);
   }
+  // Monatszahler: zahlt in mindestens 5 der letzten 6 vollen Monate aus. Fehlt für einen Zielmonat die Vorjahresbuchung
+  // (z. B. weil der Wert erst kürzlich gekauft wurde), gilt der Durchschnitt dieser Monate je Stück.
+  const monthlyAvg = new Map();
+  for (const isin of open.keys()) {
+    const vals = [];
+    for (let i = 1; i <= 6; i++) { const v = perShare.get(`${isin}|${addMonths(today.slice(0, 8) + '01', -i).slice(0, 7)}`); if (v !== undefined) vals.push(v); }
+    if (vals.length >= 5) monthlyAvg.set(isin, sumBy(vals, (v) => v) / vals.length);
+  }
   const out = [];
   for (let i = 1; i <= months; i++) {
     const ym = addMonths(today.slice(0, 8) + '01', i).slice(0, 7), y = Number(ym.slice(0, 4)), mm = ym.slice(5);
     let amount = 0; const names = [];
     for (const [isin, shares] of open) {
+      let found = false;
       for (const back of [1, 2]) {
         const ps = perShare.get(`${isin}|${y - back}-${mm}`);
-        if (ps !== undefined) { amount += ps * shares; names.push(isin); break; }
+        if (ps !== undefined) { amount += ps * shares; names.push(isin); found = true; break; }
       }
+      if (!found && monthlyAvg.has(isin)) { amount += monthlyAvg.get(isin) * shares; names.push(isin); }
     }
     const label = (isin) => txs.findLast((t) => t.isin === isin && t.description)?.description || isin;
     out.push({ ym, amount, names: names.map(label) });

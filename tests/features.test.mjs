@@ -187,3 +187,17 @@ test('investMatrix: Stufe 0 ohne Investition, 5 für den größten Monat, nach R
   assert.deepEqual([lv[3], lv[4]], [0, 0]);
   assert.equal(lv[2], 5); assert.ok(lv[0] < lv[1] && lv[1] < lv[2]);
 });
+
+test('payoutCalendar: Monatszahler ohne Vorjahresbuchung nutzt den Durchschnitt der letzten 6 Monate', () => {
+  const base = { time: '10:00:00', isin: 'XX0000000009', description: 'Monats-ETF (Dist)', price: 0, fee: 0, tax: 0 };
+  const txs = [{ ...base, key: 'b', date: '2026-04-01', type: 'buy', shares: 100, amount: -1000 }];
+  [['2026-06-15', 10], ['2026-07-15', 12], ['2026-08-15', 14], ['2026-09-15', 10], ['2026-10-15', 12], ['2026-11-15', 14]]
+    .forEach(([date, amount], i) => txs.push({ ...base, key: 'd' + i, date, type: 'distribution', shares: 0, amount }));
+  const cal = R.payoutCalendar(txs, A.positions(txs), '2026-12-03');
+  assert.equal(cal[0].ym, '2027-01');
+  assert.equal(Math.round(cal[0].amount * 100) / 100, 12);      // Ø 12 € je 100 Stück
+  assert.equal(cal[5].ym, '2027-06'); assert.equal(Math.round(cal[5].amount), 10);   // Vorjahresmonat hat Vorrang
+  // kein Monatszahler: nur 3 Auszahlungen -> Januar bleibt leer
+  const few = txs.filter((t) => t.type !== 'distribution' || ['2026-09-15', '2026-10-15', '2026-11-15'].includes(t.date));
+  assert.equal(R.payoutCalendar(few, A.positions(few), '2026-12-03')[0].amount, 0);
+});
